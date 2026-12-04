@@ -39,6 +39,9 @@ pub struct Policy {
     /// Lists the preamble defines with enumitem's `\newlist`, besides `itemize`, `enumerate`
     /// and `description` (their options are checked for `resume`/`series`).
     pub list_envs: BTreeSet<String>,
+    /// `\documentclass{standalone}`: the page is cut to the size of what it holds, and each
+    /// picture of its `tikz`/`multi` modes is a page of its own, so no unit can change alone.
+    pub standalone_class: bool,
 }
 
 impl Policy {
@@ -127,6 +130,7 @@ impl Policy {
             heading_macros: BTreeMap::new(),
             user_inner_envs: BTreeSet::new(),
             list_envs,
+            standalone_class: document_class(&text) == Some("standalone"),
         };
         trust_user_macros(&mut policy, &text);
         trust_user_environments(&mut policy, &text);
@@ -252,6 +256,17 @@ fn trust_user_environments(policy: &mut Policy, text: &str) {
             UnitShape::Heading(_) => {}
         }
     }
+}
+
+/// The name in `\documentclass[opts]{name}`.
+fn document_class(text: &str) -> Option<&str> {
+    let rest = text[text.find("\\documentclass")? + "\\documentclass".len()..].trim_start();
+    let rest = match rest.strip_prefix('[') {
+        Some(r) => r[r.find(']')? + 1..].trim_start(),
+        None => rest,
+    };
+    let name = rest.strip_prefix('{')?;
+    Some(name[..name.find('}')?].trim())
 }
 
 /// `\usepackage[opts]{a,b}` / `\RequirePackage` occurrences as (options, names), and

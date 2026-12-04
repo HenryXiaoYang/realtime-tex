@@ -43,6 +43,7 @@ If not, the unit waits for the pass and you are told why.
 | Setup lines on their own between paragraphs (`\newcommand`, `\setlength`, `\definecolor`, `\lstset`, …) | rtex loads them with the preamble, so macros defined there work live everywhere. Editing them is like editing the preamble: the live engine restarts. |
 | `\setlength` or `\renewcommand` at the top level of a paragraph, next to its text | It changes how everything after it is typeset. Inside a group or an environment, it is fine. |
 | A run-in heading rtex does not know by name (amsart's `\subsection`, one made run-in with titlesec) | Its title is set in the paragraph after it. rtex keeps the heading and that paragraph (or list) in one unit for `\paragraph`, `\subparagraph` and IEEEtran's `\subsubsection` only. |
+| Anything in a `standalone` document | The class cuts the page to its content, and in its `tikz` and `multi` modes each picture is a page of its own: every change can resize the page. |
 | A list that continues an earlier one (enumitem `resume`, `series`) | The earlier list's count is not a LaTeX counter. |
 | Paragraphs inside `tcolorbox`, text printed from Lua (`\directlua`, `luacode`) | rtex cannot attribute those lines to a source span. |
 | Text whose output depends on state built up earlier in the document that rtex does not restore | The probe sees the difference, and the unit waits for the pass. |

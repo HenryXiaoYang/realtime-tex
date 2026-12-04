@@ -89,6 +89,9 @@ pub fn classify_source_with(
     if let Some(h) = run_in {
         scan.push(Reason::RunInHeading(h));
     }
+    if policy.standalone_class {
+        scan.push(Reason::StandaloneClass);
+    }
     scan.finish(permissive)
 }
 
