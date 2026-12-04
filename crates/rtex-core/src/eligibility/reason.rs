@@ -42,6 +42,8 @@ pub enum Reason {
     /// The unit reads state that its context does not carry (enumitem's `resume` and
     /// `series`: the item count of an earlier list, kept in a macro, not a counter).
     OutsideState(String),
+    /// The standalone class sizes the page to the document's content.
+    StandaloneClass,
 }
 
 impl std::fmt::Display for Reason {
@@ -79,6 +81,10 @@ impl std::fmt::Display for Reason {
             Reason::OutsideState(what) => write!(
                 f,
                 "{what} reads state from earlier in the document that the fast path does not replay"
+            ),
+            Reason::StandaloneClass => write!(
+                f,
+                "the standalone class sizes the page to its content: every change needs the full compile"
             ),
             Reason::RunInHeading(h) => write!(
                 f,

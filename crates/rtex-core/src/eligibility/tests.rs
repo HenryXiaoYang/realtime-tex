@@ -574,3 +574,22 @@ fn run_in_headings_from_the_capture() {
     );
     assert_eq!(p.segment_rules().run_in, ["paragraph", "subparagraph"]);
 }
+
+#[test]
+fn the_standalone_class_keeps_every_unit_in_the_full_compile() {
+    // its page is cut to the picture: the end of each `tikz`/`multi` environment sets \hsize,
+    // the paper size and the page globally (#62)
+    let sa = Policy::from_preamble("\\documentclass[tikz,border=0pt]{standalone}\n", &[], &[]);
+    assert!(sa.standalone_class);
+    assert!(classify_source_with("Some text.", &sa, true)
+        .1
+        .contains(&Reason::StandaloneClass));
+    // the standalone *package* (for \input-ing standalone files) changes nothing
+    let pkg = Policy::from_preamble(
+        "\\documentclass{article}\n\\usepackage{standalone}\n",
+        &[],
+        &[],
+    );
+    assert!(!pkg.standalone_class);
+    assert!(classify_source("Some text.", &pkg).1.is_empty());
+}

@@ -15,6 +15,11 @@
 - A paragraph ending in a block environment with a heading right on the next line
   (`\end{equation}` then `\section{B}`, no blank line) goes live again: the paragraph and the
   heading were mapped to the same span, so edits to it went to a full compile (#53, by dfshfghj).
+- Editing a `standalone` document (`\documentclass[tikz]{standalone}`) restarted the live
+  engine on every edit: the end of each picture sets `\hsize` and the page size from the
+  picture, which the live engine treats as state a compile must not change. Units of the
+  standalone class now always go to the full compile, which sizes the page (#62, reported with
+  the cause by dfshfghj).
 - Files loaded with the subfiles or import package (`\subfile`, `\subimport`) are read from the
   session's copy of the project: TeX read the saved file from the real project folder instead,
   so the editor's unsaved text of a subfile never reached the full compile, and its paragraphs
