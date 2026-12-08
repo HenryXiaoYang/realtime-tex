@@ -235,7 +235,21 @@ function S.begin_compile(req_id, ctx_id, source, pics)
   -- our own tokens use @ as a letter (kernel switches, float emulation); the source keeps the
   -- document's catcodes
   tex.print(S.cct, ftoks .. head_tokens .. ctx.head_extra)
-  tex.print(lines)
+  -- `tex.print` hands TeX the tokens directly and does not run the `process_input_buffer`
+  -- callbacks a file read runs; packages hook them to preprocess each line (ctex/luatexja ends a
+  -- line whose last character is CJK with a comment, so a source line break adds no space). Run
+  -- the registered callback -- the one a file read would run, chaining every package's hook -- on
+  -- every line before printing it, so the fast compile sees the same source a file read would.
+  local filter = callback and callback.find and callback.find("process_input_buffer")
+  local printed = lines
+  if filter then
+    printed = {}
+    for i = 1, #lines do
+      local ok, transformed = pcall(filter, lines[i])
+      printed[i] = (ok and type(transformed) == "string") and transformed or lines[i]
+    end
+  end
+  tex.print(printed)
   tex.print(S.cct, ctx.tail_extra .. "\\par\\egroup\\endgroup" .. ctx.after_group .. tail_after_group)
   S.current.t_printed = gettime()
 end
