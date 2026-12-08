@@ -15,7 +15,9 @@ fn units(name: &str, body: &str) -> Option<Vec<Unit>> {
     common::units(
         &format!("ctex-{name}"),
         &[("main.tex", &main)],
-        &["ctexart.cls", "luatexja.sty"],
+        // ctex's default Chinese fontset on Linux is fandol; a TeX Live without it (a minimal
+        // install) skips the test rather than failing to typeset the document
+        &["ctexart.cls", "luatexja.sty", "FandolSong-Regular.otf"],
     )
 }
 
