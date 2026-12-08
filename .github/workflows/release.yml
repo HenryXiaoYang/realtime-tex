@@ -3,15 +3,17 @@ name: release
 # rtex CLI, the shared C library, rtex.h and the TeX/Lua support files; see scripts/package.sh.
 # Stable asset names, so the latest one is always at
 #   https://github.com/HenryXiaoYang/realtime-tex/releases/latest/download/rtex-<target>.tar.gz
+# Releases here are immutable (no assets can be added once published), so pushing a tag vX.Y.Z
+# builds the binaries and attaches them to a draft release for that tag; add the notes and publish
+# the draft afterwards. Publishing a release before its binaries are attached leaves it without any.
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing release tag to attach binaries to (built from the selected branch)"
+        description: "Tag whose draft release gets the binaries (built from the selected branch)"
         required: true
   push:
+    tags: ["v*"]
     branches: [main]
     paths: [".github/workflows/release.yml", "scripts/package.sh"]
 
@@ -62,18 +64,24 @@ jobs:
 
   publish:
     needs: build
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
       - run: cd dist && cat *.sha256 > SHA256SUMS && ls -la
-      - uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.release.tag_name }}
-          files: |
-            dist/rtex-*
-            dist/SHA256SUMS
-          fail_on_unmatched_files: true
+      - name: Attach the binaries to the tag's draft release
+        # an existing draft (or older mutable release) gets them replaced; a published immutable
+        # release refuses them
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/rtex-* dist/SHA256SUMS --clobber
+          else
+            gh release create "$TAG" dist/rtex-* dist/SHA256SUMS --draft --verify-tag --title "$TAG" --notes ""
+          fi
