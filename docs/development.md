@@ -18,14 +18,15 @@
 
 ## Releases
 
-Publishing a GitHub release runs `.github/workflows/release.yml`. It builds `rtex` and the
-shared library for five targets with the `dist` profile (stripped, thin LTO) and packages each
-with `scripts/package.sh`. It smoke-tests the packages with `rtex doctor`, then attaches
-`rtex-<target>.tar.gz` (or `.zip`) and a `SHA256SUMS` file to the release. The asset names have
-no version, so `releases/latest/download/rtex-<target>.tar.gz` always points at the newest
-build. To attach binaries to an existing release, run the workflow by hand ("Run workflow")
-with its tag. Pushes that change the workflow or the package script run the builds without
-publishing.
+Pushing a tag `vX.Y.Z` runs `.github/workflows/release.yml`. It builds `rtex` and the shared
+library for five targets with the `dist` profile (stripped, thin LTO) and packages each with
+`scripts/package.sh`. It smoke-tests the packages with `rtex doctor`, then attaches
+`rtex-<target>.tar.gz` (or `.zip`) and a `SHA256SUMS` file to a draft release for the tag. Add
+the notes and publish the draft: releases are immutable, so a release published before the
+binaries are attached can never get them. The asset names have no version, so
+`releases/latest/download/rtex-<target>.tar.gz` always points at the newest build. To rebuild the
+binaries of a draft, run the workflow by hand ("Run workflow") with its tag. Pushes to `main` that
+change the workflow or the package script run the builds without publishing.
 
 ## Setting up
 

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A live edit of a ctex/luatexja paragraph put a space at every source line break inside CJK
+  text: the fast compile now runs the `process_input_buffer` line filters a file read runs, which
+  luatexja uses to drop those spaces (#66, #67 by dfshfghj).
+- Release binaries: releases are immutable now, so `release.yml` attaches the binaries to a draft
+  release when a `v*` tag is pushed, to be published after; v0.0.9 was published first and has
+  none (#65, reported by Steve-Li-1998).
+
 ## 0.0.9 (2026-12-04)
 
 ### Fixed
