@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.11 (2026-12-09)
+
+The same code as 0.0.10, released again with its binaries: the v0.0.10 release was published
+before `release.yml` could attach them, and an immutable release takes no assets afterwards.
+
 ## 0.0.10 (2026-12-08)
 
 ### Fixed
