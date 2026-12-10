@@ -109,6 +109,8 @@ local hlist_out, vlist_out
 -- move it to/from the state around calls that may emit records or recurse.
 hlist_out = function(st, box, left, base_v)
   local last_f, last_e = nil, nil
+  -- the current font's tables, and whether it has to go through emit_virtual (a .vf font)
+  local last_idx, last_chars, last_virtual = nil, nil, false
   local ew, ew_f, ew_ef = nil, nil, nil  -- advance-width cache for the current (font, expansion)
   local bin = st.bin
   local g_set, g_order, g_sign = getglue(box)
@@ -149,7 +151,12 @@ hlist_out = function(st, box, left, base_v)
         local ef = getexpansion(n) or 0
         local xo, yo = getoffsets(n)
         if f ~= last_f then
-          last_e = font_cache[f] or font_entry(f)
+          -- The font's tables are read once per font change, not once per glyph: a field read on
+          -- a table (`e.idx`) is a string-keyed hash lookup, and this loop runs ~2400 times per
+          -- page, so the lookup belongs outside it.
+          local ne = font_cache[f] or font_entry(f)
+          last_e = ne
+          last_idx, last_chars, last_virtual = ne.idx, ne.chars, ne.virtual
           last_f = f
           if not st.fonts[f] then st:usefont(f) end
         end
@@ -168,20 +175,22 @@ hlist_out = function(st, box, left, base_v)
           ew[c] = w
         end
         if math_owner then math_owner.glyph(st, n, cur_h + (xo or 0), base_v - (yo or 0), w) end
-        if e.virtual then
+        if last_virtual then
           sync_out(); st:emit_virtual(f, c, cur_h + (xo or 0), base_v - (yo or 0), ef); sync_in()
         elseif bin then
           -- hot path: append to the current glyph run (flat integer array)
           local y = base_v - yo
           if not run or f ~= run_font or y ~= run_y or ef ~= run_ef then
             sync_out(); st:bin_flush_run()
-            run, rn, run_font, run_y, run_ef = {}, 0, f, y, ef
+            -- flush keeps the table (it has already packed its contents): refill it instead of
+            -- allocating one per run
+            run, rn, run_font, run_y, run_ef = st.run or {}, 0, f, y, ef
           end
-          local gi = e.idx[c]
+          local gi = last_idx[c]
           if gi == nil then
-            local ch = e.chars[c]
+            local ch = last_chars[c]
             gi = (ch and ch.index) or 0xFFFFFFFF
-            e.idx[c] = gi
+            last_idx[c] = gi
           end
           run[rn + 1], run[rn + 2], run[rn + 3], run[rn + 4] = c, gi, cur_h + xo, w
           rn = rn + 4

@@ -134,7 +134,7 @@ local RUN_CHUNK = 256  -- glyphs per pack call (bounds the format string and the
 local unpack = table.unpack
 function State:bin_flush_run()
   local run = self.run
-  if run then
+  if run and self.rn > 0 then
     local k = self.rn
     local n = k // 4
     self.glyphs = self.glyphs + n
@@ -151,7 +151,9 @@ function State:bin_flush_run()
       end
       self.buf[#self.buf + 1] = concat(parts, "", 1, np)
     end
-    self.run = nil
+    -- The table is kept and refilled from index 1: a page allocated one per run, ~100 tables and
+    -- their growth reallocations, which was most of what a page walk allocated. `rn` is what says
+    -- whether the run holds anything; a flush of the empty kept table must write no record.
     self.rn = 0
   end
 end
@@ -167,7 +169,7 @@ function State:emit(item)
       local f, y, ef = item[2], item[6], item[8] or 0
       if not self.run or f ~= self.run_font or y ~= self.run_y or ef ~= self.run_ef then
         self:bin_flush_run()
-        self.run, self.rn, self.run_font, self.run_y, self.run_ef = {}, 0, f, y, ef
+        self.run, self.rn, self.run_font, self.run_y, self.run_ef = self.run or {}, 0, f, y, ef
       end
       local n = self.rn
       local run = self.run
