@@ -141,6 +141,16 @@ impl LayoutStore {
         // Several consecutive paragraph units in one span (an explicit \par, a title line followed
         // by a text line) form one composite unit: the fast path typesets the span as one box, and
         // its rows are the members' rows in order. The first member provides the context.
+        // A breakable box (tcolorbox) split over pages draws each part in a picture begun in
+        // vertical mode, which the capture records as a unit of its own: those join too.
+        let joinable = |u: &CapturedUnit| {
+            (u.kind == "par" && u.nest == 1)
+                || (u.kind == "env"
+                    && matches!(
+                        u.name.as_deref(),
+                        Some("tikzpicture" | "circuitikz" | "pgfpicture")
+                    ))
+        };
         let mut idx_by_span: HashMap<ParaId, Vec<usize>> = HashMap::new();
         for (i, eu) in self.units.iter().enumerate() {
             if let Some(id) = eu.span {
@@ -149,11 +159,7 @@ impl LayoutStore {
         }
         let mut merged_away: Vec<usize> = Vec::new();
         for (id, idxs) in idx_by_span.iter() {
-            if idxs.len() < 2
-                || !idxs.iter().all(|i| {
-                    self.units[*i].captured.kind == "par" && self.units[*i].captured.nest == 1
-                })
-            {
+            if idxs.len() < 2 || !idxs.iter().all(|i| joinable(&self.units[*i].captured)) {
                 continue;
             }
             let mut idxs = idxs.clone();
@@ -305,6 +311,67 @@ mod install_tests {
         snapshot.push(span(4, UnitShape::Heading("section".into())));
         assert_eq!(source_span(&section, "main.tex", &snapshot), None);
         assert_eq!(source_span(&par, "main.tex", &snapshot), Some(ParaId(1)));
+    }
+
+    #[test]
+    fn a_box_split_over_pages_keeps_its_span() {
+        // a breakable tcolorbox: an empty paragraph unit, then one picture unit per part (plugin
+        // #51: the span had several units, so no placement, and the cursor could not find it)
+        let unit = |uid, kind: &str, name: Option<&str>, nest, page: Option<i64>| CapturedUnit {
+            uid,
+            kind: kind.into(),
+            name: name.map(str::to_owned),
+            file: Some("./main.tex".into()),
+            begin_line: 12,
+            end_line: Some(12),
+            nest,
+            placements: page
+                .map(|page| {
+                    vec![crate::capture::Placement {
+                        page,
+                        row: 1,
+                        ..Default::default()
+                    }]
+                })
+                .unwrap_or_default(),
+            ..Default::default()
+        };
+        let units = vec![
+            unit(1, "par", None, 1, None),
+            unit(2, "env", Some("tikzpicture"), 0, Some(1)),
+            unit(3, "env", Some("tikzpicture"), 0, Some(2)),
+        ];
+        let cap = CaptureResult {
+            out_dir: std::env::temp_dir(),
+            jobname: "rtex-install-split-box".into(),
+            json: crate::capture::CaptureJson {
+                units,
+                ..Default::default()
+            },
+            pdf: "main.pdf".into(),
+            log: "main.log".into(),
+            wall: std::time::Duration::ZERO,
+            exit_ok: true,
+        };
+        let span = SnapshotSpan {
+            id: ParaId(7),
+            file: "main.tex".into(),
+            first_line: 3,
+            last_line: 12,
+            last_revision: 1,
+            background_only: false,
+            shape: Some(UnitShape::Env("snote".into())),
+            text: String::new(),
+        };
+        let mut s = LayoutStore::default();
+        s.install(&cap, vec![span], 1).unwrap();
+        let pages: Vec<i64> = s.units[s.by_span[&ParaId(7)]]
+            .captured
+            .placements
+            .iter()
+            .map(|p| p.page)
+            .collect();
+        assert_eq!(pages, vec![1, 2]);
     }
 
     #[test]

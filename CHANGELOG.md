@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A breakable box (tcolorbox) split over pages had no place in the layout, so the editor could
+  not move between its source and the preview: each part is drawn in its own picture, which the
+  capture records as a unit of its own, and a span with several units was left unmapped. Those
+  units now join into one (HenryXiaoYang/realtime-tex-vsc-plugin#51, reported by PengLeyi).
+
 ## 0.0.11 (2026-12-09)
 
 The same code as 0.0.10, released again with its binaries: the v0.0.10 release was published
