@@ -337,7 +337,7 @@ hlist_out = function(st, box, left, base_v)
         local sub = getsubtype(n)
         sync_out()
         if sub == ws_colorstack then
-          st:emit({ "c", getfield(n, "stack"), getfield(n, "cmd"), getfield(n, "data") })
+          st:color(getfield(n, "stack"), getfield(n, "command"), getfield(n, "data"))
         elseif sub == ws_literal then
           st:emit({ "l", getfield(n, "mode"), getfield(n, "data") }); st:flag("literal")
         elseif sub == ws_special then
@@ -504,7 +504,7 @@ vlist_out = function(st, box, left, top)
     elseif id == whatsit_id then
       local sub = getsubtype(n)
       if sub == ws_colorstack then
-        st:emit({ "c", getfield(n, "stack"), getfield(n, "cmd"), getfield(n, "data") })
+        st:color(getfield(n, "stack"), getfield(n, "command"), getfield(n, "data"))
       elseif sub == ws_literal then
         st:emit({ "l", getfield(n, "mode"), getfield(n, "data") }); st:flag("literal")
       elseif sub == ws_special then

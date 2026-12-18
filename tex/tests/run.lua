@@ -126,4 +126,50 @@ for _, data in ipairs{ "pdf: 0 0 m 1 1 l S", "PDF:direct:0 0 m", "pdf:" } do
   check("pdf special flagged: " .. data, a == 1 and b == 1, tostring(a) .. " " .. tostring(b))
 end
 
+-- colour stacks (plugin #54): a host draws `other` first, then each line, possibly alone. A
+-- pop in the vertical list (after a group's \par) belongs to a push inside a line.
+local function color_at(stack, items)
+  local at_rule
+  for _, it in ipairs(items) do
+    if it[1] == "r" and not at_rule then at_rule = stack[#stack] or "black" end
+    if it[1] == "c" then
+      local cmd = it[3]
+      if cmd == 0 then stack[#stack > 0 and #stack or 1] = it[4]
+      elseif cmd == 1 then stack[#stack + 1] = it[4]
+      elseif cmd == 2 then stack[#stack] = nil end
+    end
+  end
+  return at_rule, stack[#stack]
+end
+local function ink() return { id = 2, subtype = 0, width = 1, height = 1, depth = 0 } end
+local function cs(cmd, data) return { id = 8, subtype = 28, stack = 0, command = cmd, data = data } end
+local function chain(...)
+  local t = { ... }
+  for k = 1, #t - 1 do t[k].next = t[k + 1] end
+  return t[1]
+end
+-- {\color{L} Label\par} Body A. \par {\color{R} Body B, two lines\par}
+local r = dl.paragraph({ id = 1, list = chain(
+  { id = 0, height = 1, list = chain(cs(1, "L"), ink()) }, cs(2, ""),
+  { id = 0, height = 1, list = ink() },
+  { id = 0, height = 1, list = chain(cs(1, "R"), ink()) }, { id = 0, height = 1, list = ink() }, cs(2, "")) }, "B")
+local other_end = {}
+color_at(other_end, r.other)
+local want = { "L", "B", "R", "R" }
+local ok_after, ok_alone = true, true
+for k, line in ipairs(r.lines) do
+  local after = {}
+  for i, v in ipairs(other_end) do after[i] = v end
+  if (color_at(after, line.items)) ~= want[k] then ok_after = false end
+  -- the line's own pushes and pops leave the host's stack as it was
+  if #after ~= #other_end then ok_after = false end
+  if (color_at({}, line.items)) ~= want[k] then ok_alone = false end
+end
+check("line colour after other", #r.lines == 4 and ok_after, json.encode(r))
+check("line colour drawn alone", ok_alone)
+check("other ends with the colour in force", other_end[#other_end] == "B", json.encode(r.other))
+-- a pop with nothing pushed inside a line must not reach the host's entries
+r = dl.paragraph({ id = 1, list = { id = 0, height = 1, list = cs(2, "") } })
+check("unmatched pop in a line dropped", #r.lines[1].items == 0, json.encode(r))
+
 if failures > 0 then print(failures .. " failure(s)"); os.exit(1) else print("all Lua tests passed") end

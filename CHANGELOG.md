@@ -8,6 +8,13 @@
   not move between its source and the preview: each part is drawn in its own picture, which the
   capture records as a unit of its own, and a span with several units was left unmapped. Those
   units now join into one (HenryXiaoYang/realtime-tex-vsc-plugin#51, reported by PengLeyi).
+- Text after a scoped `\color` and text on a page after a break were drawn in the wrong colour
+  by the live preview, though the PDF was right: a page list's `other` items are drawn before
+  its lines, so the pop that ends `{\color{..}..\par}` ran before its push, and a page started
+  from black. Every line now carries the colour stacks in force where it starts, `other` is
+  kept in step after each line, and a page starts with the stacks the page before left. Colour
+  records also carry their real command (`set`/`push`/`pop`/`current`) instead of none
+  (HenryXiaoYang/realtime-tex-vsc-plugin#54, reported by WangMeng20152019).
 
 ## 0.0.11 (2026-12-09)
 
