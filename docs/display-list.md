@@ -51,7 +51,14 @@ Apply the matrix about that point to the image rectangle.
 
 **Colour** records are LuaTeX colour-stack operations. `data` holds the raw PDF colour operators
 (for example `1 0 0 rg 1 0 0 RG`). `set` replaces the top of the stack, and `push`/`pop` nest.
-A unit list starts with a `set` when the colour at its start is not black.
+A unit list starts with a `set` when the colour at its start is not black. Draw `other` first,
+then the lines, with one colour stack per stack number; a line may also be drawn on its own.
+Each line begins by pushing the colour stacks in force where it starts and ends by popping
+them, so it draws in the right colour either way and leaves the stack as it found it. After
+each line, `other` gets the pushes and pops that bring it to the stacks after that line, so a
+pop in `other` (the end of a `{\color{..}..\par}` group) never needs a push inside a line. A
+page list starts with the stacks carried over from the page before, as LuaTeX's PDF writer
+does.
 
 **Fonts** have per-process numeric ids. To recognise the same font across lists and processes,
 compare file, subfont, size, slant, extend and squeeze (`FontDesc::key()` in Rust).

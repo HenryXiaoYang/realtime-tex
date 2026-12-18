@@ -80,6 +80,9 @@ local function new_state(opts)
     -- hosts, which then use the PDF)
     attr_pic = opts and opts.attr_pic, pic_images = (opts and opts.pic_images) or M.pic_images, pics = {}, pic_seen = {}, pic_in = 0,
     glyphs = 0, images = 0, inserts = 0,
+    -- colour stacks (stack id -> entries, bottom first) as the PDF backend has them (`cs`),
+    -- and as a host that draws `other` alone has them (`ocs`)
+    cs = {}, ocs = {},
   }, State)
 end
 
@@ -171,6 +174,57 @@ function State:usefont(f)
   if not self.fonts[f] then self.fonts[f] = font_descriptor(f) end
 end
 
+-- Colour stacks. A host draws `other` before the lines, and may draw a line without the lines
+-- before it, so a pop in `other` can belong to a push inside a line. Each line therefore starts
+-- by pushing the stacks in force and ends by popping them, and `other` gets, after each line,
+-- the pushes and pops that bring it to the stacks after the line.
+local function color_cmd(cmd, data)
+  if type(cmd) == "number" and cmd >= 0 and cmd <= 3 then return cmd end
+  return (data or ""):match("%S") and 1 or 2  -- what hosts do with an unknown command
+end
+local function apply_color(stacks, stack, op, data)
+  local s = stacks[stack]
+  if not s then s = {}; stacks[stack] = s end
+  if op == 0 then s[#s > 0 and #s or 1] = data
+  elseif op == 1 then s[#s + 1] = data
+  elseif op == 2 then s[#s] = nil end
+end
+local function stack_ids(...)
+  local seen, ids = {}, {}
+  for _, stacks in ipairs({ ... }) do
+    for id, s in pairs(stacks) do
+      if #s > 0 and not seen[id] then seen[id] = true; ids[#ids + 1] = id end
+    end
+  end
+  table.sort(ids)
+  return ids
+end
+
+-- pdf_colorstack whatsit
+function State:color(stack, cmd, data)
+  local op = color_cmd(cmd, data)
+  local s = self.cs[stack]
+  -- a pop with nothing pushed would take a host's entry from before the line
+  if op == 2 and self.cur and not (s and #s > 0) then return end
+  apply_color(self.cs, stack, op, data)
+  if not self.cur then apply_color(self.ocs, stack, op, data) end
+  self:emit({ "c", stack, cmd, data })
+end
+
+-- Bring `other`'s colour stacks to the real ones.
+function State:sync_other_colors()
+  for _, id in ipairs(stack_ids(self.cs, self.ocs)) do
+    local s, o = self.cs[id] or {}, self.ocs[id] or {}
+    local p = 0
+    while p < #s and p < #o and s[p + 1] == o[p + 1] do p = p + 1 end
+    for _ = p + 1, #o do self:emit({ "c", id, 2, "" }) end
+    for k = p + 1, #s do self:emit({ "c", id, 1, s[k] }) end
+    local copy = {}
+    for k = 1, #s do copy[k] = s[k] end
+    self.ocs[id] = copy
+  end
+end
+
 local hlist_out, vlist_out =
   dofile(kpse.find_file("rtex-dl-walk.lua", "lua") or "rtex-dl-walk.lua")(State, F)
 
@@ -185,19 +239,25 @@ function State:begin_line(n, par, line, x, baseline, w, h, d, unit)
       local row_of = self.opts.row_of
       self:bin_rec(0x12, pack("<i4i4", unit, row_of and row_of(unit, par, line, x, baseline, w, h, d) or 0))
     end
-    return
+  else
+    self.cur = { par = par, i = line, x = x, y = baseline, w = w, h = h, d = d, unit = unit,
+                 gs = gs, gsign = getfield(n, "glue_sign"), gorder = getfield(n, "glue_order"), items = {} }
   end
-  self.cur = { par = par, i = line, x = x, y = baseline, w = w, h = h, d = d, unit = unit,
-               gs = gs, gsign = getfield(n, "glue_sign"), gorder = getfield(n, "glue_order"), items = {} }
+  for _, id in ipairs(stack_ids(self.cs)) do
+    for _, data in ipairs(self.cs[id]) do self:emit({ "c", id, 1, data }) end
+  end
 end
 function State:end_line()
+  for _, id in ipairs(stack_ids(self.cs)) do
+    for _ = 1, #self.cs[id] do self:emit({ "c", id, 2, "" }) end
+  end
   if self.bin then
     self:bin_rec(0x11, "")
-    self.cur = nil
-    return
+  else
+    self.lines[#self.lines + 1] = self.cur
   end
-  self.lines[#self.lines + 1] = self.cur
   self.cur = nil
+  self:sync_other_colors()
 end
 
 local function result(st, kind, extra)
@@ -269,7 +329,7 @@ end
 function M.paragraph_binary(boxnode, initial_color, extra_inserts)
   local box = todirect(boxnode)
   local st = new_state_bin({ lines_at_top = true })
-  if initial_color and initial_color ~= "" then st:emit({ "c", 0, 0, initial_color }) end
+  if initial_color and initial_color ~= "" then st:color(0, 0, initial_color) end
   local w, h, d = getwhd(box)
   vlist_out(st, box, 0, 0)
   st.inserts = st.inserts + (extra_inserts or 0)
@@ -286,7 +346,7 @@ M._new_state_bin = function() return new_state_bin({ lines_at_top = true }) end
 function M.paragraph(boxnode, initial_color)
   local box = todirect(boxnode)
   local st = new_state({ lines_at_top = true })
-  if initial_color and initial_color ~= "" then st.other[1] = { "c", 0, 0, initial_color } end
+  if initial_color and initial_color ~= "" then st:color(0, 0, initial_color) end
   local w, h, d = getwhd(box)
   vlist_out(st, box, 0, 0)
   return result(st, "paragraph", { width = w, height = h, depth = d })
@@ -306,7 +366,12 @@ function M.page_binary(boxnode, attr_par, attr_line, page_no, opts)
   local ox = one_inch + tex.hoffset
   local oy = one_inch + tex.voffset
   local w, h, d = getwhd(box)
+  -- the backend's colour stacks carry over from the previous page
+  if page_no == 1 then M.page_colors = nil end
+  st.cs = M.page_colors or {}
+  st:sync_other_colors()
   vlist_out(st, box, ox, oy)
+  M.page_colors = st.cs
   for k, v in pairs(opts.flags or {}) do st.flags[k] = v end
   local ph = tex.pageheight
   return finish_binary(st, 1, w, h, d, page_no, tex.pagewidth, ph, ox, oy, opts.images), st.pics, ph
