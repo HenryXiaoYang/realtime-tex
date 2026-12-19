@@ -55,7 +55,9 @@ pub(super) fn layout_aux(s: &Shared) -> (Option<PathBuf>, u64) {
         layout
             .capture_dir
             .as_ref()
-            .map(|d| d.join(format!("{jobname}.aux"))),
+            .map(|d| d.join(format!("{jobname}.aux")))
+            // no layout yet: the saved one's aux, so the first server has its labels and .bbl
+            .or_else(|| s.restore_aux.clone()),
         layout.layout_version,
     )
 }

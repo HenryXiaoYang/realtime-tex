@@ -28,7 +28,8 @@ const char *rtex_version(void);
 /* config_json: {"project_root":"…","main_file":"main.tex","build_dir":"…","debounce_ms":300,
  *               "max_passes":5,"fast_budget_ms":50,"compile_timeout_ms":5000,"pass_timeout_ms":300000,
  *               "eligibility":"probe","math_owner_attribute":null,
- *               "trusted_macros":["…"],"unit_envs":["…"],"picture_cache":true,"warm_background":true,
+ *               "trusted_macros":["…"],"unit_envs":["…"],"picture_cache":true,"restore_layout":true,
+ *               "warm_background":true,
  *               "fast_on_stale_context":true,"debug_dir":"…"}   (only project_root is required)
  * Returns NULL on failure and sets *err_out (free with rtex_string_free). */
 RtexSession *rtex_session_open(const char *config_json, char **err_out);

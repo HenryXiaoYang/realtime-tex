@@ -34,30 +34,14 @@ pub extern "C" fn rtex_version() -> *const c_char {
     V.as_ptr() as *const c_char
 }
 
-/// Open a session. `config_json`: {"project_root": "...", "main_file": "main.tex",
-/// "build_dir": "...", "debounce_ms": 300, "max_passes": 5, "trusted_macros": [...],
-/// "fast_on_stale_context": true, "compile_timeout_ms": 5000, "pass_timeout_ms": 300000, "fast_budget_ms": 50, "unit_envs": [...], "warm_background": true, "eligibility": "probe"|"allowlist", "picture_cache": true, "math_owner_attribute": null, "debug_dir": "/path"}. On failure returns null and
-/// writes an error message to `*err_out` (free with rtex_string_free).
-#[no_mangle]
-pub unsafe extern "C" fn rtex_session_open(
-    config_json: *const c_char,
-    err_out: *mut *mut c_char,
-) -> *mut RtexSession {
-    let fail = |msg: String| {
-        if !err_out.is_null() {
-            *err_out = cstr(msg);
-        }
-        std::ptr::null_mut()
-    };
-    let Some(cfg_s) = rstr(config_json) else {
-        return fail("config_json is null or not UTF-8".into());
-    };
+/// The session settings a `config_json` string describes (`rtex_session_open`).
+fn config_from_json(cfg_s: &str) -> Result<SessionConfig, String> {
     let v: serde_json::Value = match serde_json::from_str(cfg_s) {
         Ok(v) => v,
-        Err(e) => return fail(format!("config: {e}")),
+        Err(e) => return Err(format!("config: {e}")),
     };
     let Some(root) = v.get("project_root").and_then(|x| x.as_str()) else {
-        return fail("config.project_root missing".into());
+        return Err("config.project_root missing".into());
     };
     let main = v
         .get("main_file")
@@ -92,7 +76,7 @@ pub unsafe extern "C" fn rtex_session_open(
         match n.as_u64().and_then(|n| u16::try_from(n).ok()) {
             Some(n) => cfg.math_owner_attribute = Some(n),
             None => {
-                return fail(
+                return Err(
                     "config.math_owner_attribute: expected an integer in 0..65535 or null".into(),
                 )
             }
@@ -105,7 +89,7 @@ pub unsafe extern "C" fn rtex_session_open(
         match crate::session::EligibilityMode::parse(m) {
             Some(mode) => cfg.eligibility = mode,
             None => {
-                return fail(format!(
+                return Err(format!(
                     "config.eligibility: unknown mode {m:?} (probe | allowlist)"
                 ))
             }
@@ -117,6 +101,9 @@ pub unsafe extern "C" fn rtex_session_open(
             .filter_map(|m| m.as_str().map(|s| s.to_string()))
             .collect();
     }
+    if let Some(b) = v.get("restore_layout").and_then(|x| x.as_bool()) {
+        cfg.restore_layout = b;
+    }
     if let Some(b) = v.get("fast_on_stale_context").and_then(|x| x.as_bool()) {
         cfg.fast_on_stale_context = b;
     }
@@ -126,6 +113,31 @@ pub unsafe extern "C" fn rtex_session_open(
             .filter_map(|m| m.as_str().map(|s| s.to_string()))
             .collect();
     }
+    Ok(cfg)
+}
+
+/// Open a session. `config_json`: {"project_root": "...", "main_file": "main.tex",
+/// "build_dir": "...", "debounce_ms": 300, "max_passes": 5, "trusted_macros": [...],
+/// "fast_on_stale_context": true, "compile_timeout_ms": 5000, "pass_timeout_ms": 300000, "fast_budget_ms": 50, "unit_envs": [...], "warm_background": true, "eligibility": "probe"|"allowlist", "picture_cache": true, "restore_layout": true, "math_owner_attribute": null, "debug_dir": "/path"}. On failure returns null and
+/// writes an error message to `*err_out` (free with rtex_string_free).
+#[no_mangle]
+pub unsafe extern "C" fn rtex_session_open(
+    config_json: *const c_char,
+    err_out: *mut *mut c_char,
+) -> *mut RtexSession {
+    let fail = |msg: String| {
+        if !err_out.is_null() {
+            *err_out = cstr(msg);
+        }
+        std::ptr::null_mut()
+    };
+    let Some(cfg_s) = rstr(config_json) else {
+        return fail("config_json is null or not UTF-8".into());
+    };
+    let cfg = match config_from_json(cfg_s) {
+        Ok(cfg) => cfg,
+        Err(e) => return fail(e),
+    };
     match Session::open(cfg) {
         Ok(s) => Box::into_raw(Box::new(RtexSession(s))),
         Err(e) => fail(format!("{e:#}")),
@@ -354,6 +366,14 @@ pub unsafe extern "C" fn rtex_dl_to_json(bytes: *const u8, len: usize) -> *mut c
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn config_json_reads_restore_layout() {
+        let cfg = config_from_json(r#"{"project_root":"/p","restore_layout":false}"#).unwrap();
+        assert!(!cfg.restore_layout);
+        let cfg = config_from_json(r#"{"project_root":"/p"}"#).unwrap();
+        assert!(cfg.restore_layout);
+    }
 
     #[test]
     fn invalid_math_owner_attribute_is_not_truncated_or_ignored() {

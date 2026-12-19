@@ -85,6 +85,14 @@ impl Session {
         // the main file and, transitively, every file it \input/\includes
         let texts = crate::document::load_project_files(&cfg.project_root, &cfg.main_file)
             .with_context(|| format!("reading {}", cfg.main_file))?;
+        let restore = if cfg.restore_layout {
+            saved_layout(&cfg, &tl, &texts)
+        } else {
+            None
+        };
+        let restore_aux = restore
+            .as_ref()
+            .map(|r| r.dir.join(format!("{}.aux", r.manifest.layout.jobname)));
         let mut ids = IdAllocator(0);
         let mut files = BTreeMap::new();
         let preamble = effective_preamble(&texts, &cfg.main_file);
@@ -123,7 +131,11 @@ impl Session {
             bg_signal: unbounded(),
             shutdown: AtomicBool::new(false),
             bg_running: AtomicBool::new(false),
-            bg_paused: AtomicBool::new(false),
+            bg_paused: AtomicBool::new(cfg.start_background_paused),
+            tex_identity: std::sync::OnceLock::new(),
+            restore: Mutex::new(restore),
+            restore_aux,
+            first_pass_done: AtomicBool::new(false),
             bg_pending_while_paused: AtomicBool::new(false),
             cfg,
             tl,
@@ -322,6 +334,53 @@ impl Drop for Session {
         self.shared.pending_signal.0.send(()).ok();
         self.shared.bg_signal.0.send(BgCmd::Quit).ok();
     }
+}
+
+/// The layout the previous session saved in this build folder, if nothing it depends on changed
+/// (`crate::restore::check`); its PDF becomes `bg/layout-1.pdf`, the file a restored layout's
+/// degraded pages are drawn from.
+fn saved_layout(
+    cfg: &SessionConfig,
+    tl: &TexLive,
+    texts: &BTreeMap<String, String>,
+) -> Option<crate::restore::Saved> {
+    use crate::restore::{self, identity};
+    let bg = cfg.build_dir.join("bg");
+    let expect = restore::Expected {
+        support: identity::support_hash(&tl.rtex_texdir),
+        project_root: &cfg.project_root,
+        main: &cfg.main_file,
+        config: passes::saved_config(cfg),
+        preamble: restore::preamble_key(texts, &cfg.main_file),
+        inputs: passes::project_inputs(cfg, texts),
+    };
+    let saved = match restore::check(&bg.join("restore"), &expect) {
+        Ok(Some(saved)) => saved,
+        Ok(None) => return None,
+        Err(reason) => {
+            log::info!("not restoring the saved layout: {reason}");
+            return None;
+        }
+    };
+    let job = &saved.manifest.layout.jobname;
+    let layout1 = bg.join("layout-1.pdf");
+    // Match pass_deliver: file-based hosts that open the latest PDF by job name
+    // need bg/<job>.pdf too. Version-aware hosts (including Desktop) use layout-1.pdf.
+    let main_pdf = bg.join(format!("{job}.pdf"));
+    let _ = std::fs::remove_file(&main_pdf);
+    for (from, to) in [
+        (saved.dir.join(format!("{job}.pdf")), &layout1),
+        (layout1.clone(), &main_pdf),
+    ] {
+        if std::fs::hard_link(&from, to).is_err() && std::fs::copy(&from, to).is_err() {
+            log::warn!(
+                "not restoring the saved layout: cannot link {}",
+                from.display()
+            );
+            return None;
+        }
+    }
+    Some(saved)
 }
 
 fn reason_str(r: &Reason) -> String {

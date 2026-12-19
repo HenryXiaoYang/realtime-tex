@@ -79,6 +79,29 @@ impl LayoutStore {
         Ok(changed)
     }
 
+    /// Drops the mappings of the spans in `ids`: their units keep their rows but map to no span,
+    /// and the spans leave the snapshot. A restored layout installs the saved spans whose text
+    /// changed under placeholder ids (so their units do not fall back onto a neighbour's span),
+    /// then removes them with this.
+    pub fn unmap_spans(&mut self, ids: &std::collections::HashSet<ParaId>) {
+        if ids.is_empty() {
+            return;
+        }
+        for u in self.units.iter_mut() {
+            if u.span.is_some_and(|id| ids.contains(&id)) {
+                u.span = None;
+            }
+        }
+        self.by_span.retain(|id, _| !ids.contains(id));
+        self.snapshot_spans.retain(|sp| !ids.contains(&sp.id));
+        self.snapshot_index = self
+            .snapshot_spans
+            .iter()
+            .enumerate()
+            .map(|(i, sp)| (sp.id, i))
+            .collect();
+    }
+
     /// One engine unit per captured unit. Returns how many units each span got.
     fn units_from_capture(
         &mut self,
@@ -311,6 +334,67 @@ mod install_tests {
         snapshot.push(span(4, UnitShape::Heading("section".into())));
         assert_eq!(source_span(&section, "main.tex", &snapshot), None);
         assert_eq!(source_span(&par, "main.tex", &snapshot), Some(ParaId(1)));
+    }
+
+    /// A restored layout passes spans whose text changed under placeholder ids and drops their
+    /// mappings after install: the unit of a changed paragraph right after an unchanged heading
+    /// must not be attached to the heading.
+    #[test]
+    fn a_unit_on_a_placeholder_span_is_not_merged_into_its_neighbour() {
+        let span = |id, first, last, shape| SnapshotSpan {
+            id: ParaId(id),
+            file: "main.tex".into(),
+            first_line: first,
+            last_line: last,
+            last_revision: 0,
+            background_only: false,
+            shape: Some(shape),
+            text: String::new(),
+        };
+        let heading = span(1, 10, 10, UnitShape::Heading("section".into()));
+        let changed = span(u64::MAX - 5, 11, 12, UnitShape::Par);
+        let unit = |uid, kind: &str, name: Option<&str>, begin, end| CapturedUnit {
+            uid,
+            kind: kind.into(),
+            name: name.map(str::to_owned),
+            begin_line: begin,
+            end_line: Some(end),
+            ..Default::default()
+        };
+        let dir = std::env::temp_dir().join(format!("rtex-install-ph-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cap = CaptureResult {
+            out_dir: dir.clone(),
+            jobname: "main".into(),
+            json: crate::capture::CaptureJson {
+                units: vec![
+                    unit(1, "heading", Some("section"), 10, 10),
+                    unit(2, "par", None, 11, 12),
+                ],
+                ..Default::default()
+            },
+            pdf: dir.join("main.pdf"),
+            log: dir.join("main.log"),
+            wall: std::time::Duration::ZERO,
+            exit_ok: true,
+        };
+        // left out, the paragraph's unit falls back to the span ending on the line before: two
+        // units on the heading's span make it ambiguous, and the heading loses its mapping
+        let mut without = LayoutStore::default();
+        without.install(&cap, vec![heading.clone()], 0).unwrap();
+        assert_eq!(without.by_span.get(&ParaId(1)), None);
+
+        let mut s = LayoutStore::default();
+        s.install(&cap, vec![heading, changed], 0).unwrap();
+        s.unmap_spans(&std::collections::HashSet::from([ParaId(u64::MAX - 5)]));
+        assert_eq!(s.by_span.len(), 1);
+        let h = &s.units[s.by_span[&ParaId(1)]];
+        assert_eq!(h.uids, vec![1]);
+        assert_eq!(s.units.iter().find(|u| u.uid == 2).unwrap().span, None);
+        assert_eq!(s.snapshot_spans.len(), 1);
+        assert_eq!(s.snapshot_index.get(&ParaId(u64::MAX - 5)), None);
+        assert_eq!(s.snapshot_index[&ParaId(1)], 0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

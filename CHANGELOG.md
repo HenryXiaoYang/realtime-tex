@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Added
+
+- Reopening a document shows its last layout at once: by default each layout with pages is saved in the
+  build folder, and a session that opens on it installs the saved layout before its first pass
+  (`LayoutUpdate` with `restored: true` and `Converging { pass: 0 }`), so edits go live as soon
+  as the live engine is ready. Units whose text changed while the document was closed have no
+  saved placement, and live results after a change are marked `context_stale`; the first pass
+  always runs. Set `restore_layout` to false or use `rtex serve --no-restore-layout` to skip
+  both reading and writing snapshots. Existing copies remain on disk. Exporting the main PDF
+  no longer invalidates live context. External source paths are omitted from snapshots and
+  make live results stale until the first pass.
+
 ### Fixed
 
 - A breakable box (tcolorbox) split over pages had no place in the layout, so the editor could

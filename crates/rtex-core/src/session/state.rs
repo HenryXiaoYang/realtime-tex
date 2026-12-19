@@ -106,6 +106,15 @@ pub(super) struct Shared {
     pub(super) bg_running: AtomicBool,
     /// Background passes are deferred while paused (benchmarks, host-controlled quiet periods).
     pub(super) bg_paused: AtomicBool,
+    /// The saved layout `Session::open` found applicable, until the background thread installs
+    /// it before the first pass.
+    pub(super) restore: Mutex<Option<crate::restore::Saved>>,
+    /// That save's `.aux`: what the live engine starts from while no layout is installed.
+    pub(super) restore_aux: Option<std::path::PathBuf>,
+    /// A pass's layout was installed this session (the first pass runs undebounced).
+    pub(super) first_pass_done: AtomicBool,
+    /// The TeX installation saved layouts record, resolved at the first save.
+    pub(super) tex_identity: std::sync::OnceLock<crate::restore::identity::TexIdentity>,
     pub(super) bg_pending_while_paused: AtomicBool,
     pub(super) cfg: SessionConfig,
     pub(super) tl: TexLive,
