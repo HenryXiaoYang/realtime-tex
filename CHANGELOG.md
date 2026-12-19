@@ -4,14 +4,15 @@
 
 ### Added
 
-- Reopening a document shows its last layout at once: every layout with pages is saved in the
+- Reopening a document shows its last layout at once: by default each layout with pages is saved in the
   build folder, and a session that opens on it installs the saved layout before its first pass
   (`LayoutUpdate` with `restored: true` and `Converging { pass: 0 }`), so edits go live as soon
   as the live engine is ready. Units whose text changed while the document was closed have no
   saved placement, and live results after a change are marked `context_stale`; the first pass
-  always runs. On by default; `restore_layout` (C/JSON) or `rtex serve --no-restore-layout`
-  disables loading. The engine still saves plain-text sources and output. A failed save preserves
-  the previous snapshot. Incomplete input scans mark live results stale until the first pass.
+  always runs. Set `restore_layout` to false or use `rtex serve --no-restore-layout` to skip
+  both reading and writing snapshots. Existing copies remain on disk. Exporting the main PDF
+  no longer invalidates live context. External source paths are omitted from snapshots and
+  make live results stale until the first pass.
 
 ### Fixed
 

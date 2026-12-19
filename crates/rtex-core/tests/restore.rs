@@ -473,12 +473,19 @@ fn the_restored_pdf_is_valid_and_survives() {
 }
 
 #[test]
-fn restore_layout_off_gives_todays_sequence() {
+fn restore_layout_off_neither_loads_nor_saves() {
     let Some((root, project)) = project("off") else {
         return;
     };
     let build = root.join("build");
+    let fresh = root.join("fresh");
+    let a = open_at(&project, &fresh, |c| c.restore_layout = false);
+    final_layout(&a);
+    a.close();
+    assert!(!fresh.join("bg/restore").exists());
+
     first_session(&project, &build);
+    let before = current_dir(&build.join("bg/restore")).unwrap();
     let b = open_at(&project, &build, |c| c.restore_layout = false);
     let Event::LayoutUpdate {
         restored, passes, ..
@@ -488,6 +495,8 @@ fn restore_layout_off_gives_todays_sequence() {
     };
     assert!(!restored);
     assert!(passes >= 1);
+    b.close();
+    assert_eq!(current_dir(&build.join("bg/restore")), Some(before));
 }
 
 #[test]
@@ -697,13 +706,30 @@ fn a_paragraph_changed_on_disk_restores_the_rest() {
 }
 
 #[test]
-fn a_changed_image_or_bib_flags_everything() {
+fn exporting_and_running_latexmk_preserve_fresh_context() {
+    let Some((root, project)) = project("outputs") else {
+        return;
+    };
+    let build = root.join("build");
+    std::fs::write(project.join("main.log"), "old").unwrap();
+    first_session(&project, &build);
+    for ext in ["pdf", "aux", "log", "fls", "synctex.gz", "fdb_latexmk"] {
+        std::fs::write(project.join(format!("main.{ext}")), "new output").unwrap();
+    }
+    let b = open_at(&project, &build, |c| c.start_background_paused = true);
+    assert!(is_restored(&first_layout(&b)));
+    wait_ready(&b);
+    assert!(!stale(&edit(&b, "chap.tex", MIDDLE, " indeed")));
+}
+
+#[test]
+fn a_changed_figure_pdf_flags_everything() {
     let Some((root, project)) = project("inputs") else {
         return;
     };
     let build = root.join("build");
     first_session(&project, &build);
-    std::fs::write(project.join("extra.dat"), "data").unwrap();
+    std::fs::write(project.join("figure.pdf"), "data").unwrap();
     let b = open_at(&project, &build, |c| c.start_background_paused = true);
     assert!(is_restored(&first_layout(&b)));
     wait_ready(&b);

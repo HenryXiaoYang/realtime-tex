@@ -1,4 +1,4 @@
-//! Restoring the last layout on reopen: every delivered layout is saved under
+//! Restoring the last layout on reopen: by default each layout with pages is saved under
 //! `<build>/bg/restore/`, and a session that opens on the same build folder installs it before
 //! its first pass when nothing it depends on changed
 //! (see `docs/how-it-works.md`).
@@ -108,13 +108,15 @@ fn serial_of(name: &str) -> Option<u64> {
 /// Saves a delivered layout under `restore_root`: a new `l-<n>/` with the pass's capture
 /// (linked, not copied), `layout_pdf` as `<job>.pdf`, the log, the aux family, the texts the
 /// pass compiled (`src/`) and `manifest`; then `current.json` names it and older saves go.
+/// Populates the file hashes from the texts actually written. External texts make the
+/// input record incomplete and are never copied.
 /// Until the pointer moves, the previous save stays the one a session restores.
 pub fn save(
     restore_root: &Path,
     cap: &CaptureResult,
     layout_pdf: &Path,
     texts: &BTreeMap<String, String>,
-    manifest: &Manifest,
+    mut manifest: Manifest,
 ) -> Result<PathBuf> {
     std::fs::create_dir_all(restore_root)
         .with_context(|| format!("create {}", restore_root.display()))?;
@@ -128,7 +130,7 @@ pub fn save(
     let name = format!("l-{serial}");
     let dir = restore_root.join(&name);
     std::fs::create_dir(&dir).with_context(|| format!("create {}", dir.display()))?;
-    let write = || -> Result<()> {
+    let mut write = || -> Result<()> {
         let job = &cap.jobname;
         link_or_copy(
             &cap.out_dir.join(format!("{job}.rtex.json")),
@@ -142,8 +144,15 @@ pub fn save(
         std::fs::copy(&cap.log, dir.join(format!("{job}.log")))
             .with_context(|| format!("copy {}", cap.log.display()))?;
         crate::background::copy_aux_family(&cap.out_dir, &dir)?;
+        manifest.files.clear();
         for (path, text) in texts {
-            let to = src_path(&dir, path)?;
+            // Never join an external \input to the snapshot root. Keep the
+            // remaining pages usable, but don't trust diagnostics or live context.
+            let Ok(to) = src_path(&dir, path) else {
+                manifest.inputs.complete = false;
+                continue;
+            };
+            manifest.files.insert(path.clone(), sha256_hex(text));
             if let Some(parent) = to.parent() {
                 std::fs::create_dir_all(parent)?;
             }
@@ -151,7 +160,7 @@ pub fn save(
         }
         std::fs::write(
             dir.join("manifest.json"),
-            serde_json::to_vec_pretty(manifest)?,
+            serde_json::to_vec_pretty(&manifest)?,
         )?;
         write_atomic(
             &restore_root.join("current.json"),
@@ -247,7 +256,6 @@ pub fn check(restore_root: &Path, expect: &Expected) -> std::result::Result<Opti
     }))
 }
 
-/// The saved pass's capture, read as `collect_capture` reads a pass's.
 /// Where the saved text of `key` lives in the save `dir`. Refuses a key that is not a plain
 /// relative path: `join` with an absolute one (a drive-letter `\input` on Windows) would leave
 /// the save directory and write over the user's own file.
@@ -262,6 +270,7 @@ pub(crate) fn src_path(dir: &Path, key: &str) -> Result<PathBuf> {
     Ok(dir.join("src").join(p))
 }
 
+/// The saved pass's capture, read as `collect_capture` reads a pass's.
 pub fn load_capture(saved: &Saved) -> Result<CaptureResult> {
     let job = &saved.manifest.layout.jobname;
     let jp = saved.dir.join(format!("{job}.rtex.json"));
@@ -367,13 +376,13 @@ mod tests {
         let root = tmp("partial");
         let (cap, pdf) = fake_pass(&root);
         let restore = root.join("restore");
-        let saved = save(&restore, &cap, &pdf, &texts(), &manifest()).unwrap();
+        let saved = save(&restore, &cap, &pdf, &texts(), manifest()).unwrap();
         assert!(save(
             &restore,
             &cap,
             &root.join("missing.pdf"),
             &texts(),
-            &manifest()
+            manifest()
         )
         .is_err());
         assert_eq!(current_dir(&restore), Some(saved));
@@ -387,7 +396,7 @@ mod tests {
         let root = tmp("save");
         let (cap, pdf) = fake_pass(&root);
         let restore = root.join("restore");
-        let dir = save(&restore, &cap, &pdf, &texts(), &manifest()).unwrap();
+        let dir = save(&restore, &cap, &pdf, &texts(), manifest()).unwrap();
         assert_eq!(dir, restore.join("l-1"));
         assert_eq!(current_dir(&restore), Some(restore.join("l-1")));
         for f in [
@@ -427,8 +436,8 @@ mod tests {
         let root = tmp("second");
         let (cap, pdf) = fake_pass(&root);
         let restore = root.join("restore");
-        save(&restore, &cap, &pdf, &texts(), &manifest()).unwrap();
-        save(&restore, &cap, &pdf, &texts(), &manifest()).unwrap();
+        save(&restore, &cap, &pdf, &texts(), manifest()).unwrap();
+        save(&restore, &cap, &pdf, &texts(), manifest()).unwrap();
         assert_eq!(current_dir(&restore), Some(restore.join("l-2")));
         assert!(!restore.join("l-1").exists());
     }
@@ -438,11 +447,11 @@ mod tests {
         let root = tmp("interrupted");
         let (cap, pdf) = fake_pass(&root);
         let restore = root.join("restore");
-        save(&restore, &cap, &pdf, &texts(), &manifest()).unwrap();
+        save(&restore, &cap, &pdf, &texts(), manifest()).unwrap();
         std::fs::create_dir_all(restore.join("l-7")).unwrap();
         std::fs::write(restore.join("l-7/main.rtex.json"), "{").unwrap();
         assert_eq!(current_dir(&restore), Some(restore.join("l-1")));
-        let next = save(&restore, &cap, &pdf, &texts(), &manifest()).unwrap();
+        let next = save(&restore, &cap, &pdf, &texts(), manifest()).unwrap();
         assert_eq!(next, restore.join("l-8"));
         assert!(!restore.join("l-7").exists());
     }
@@ -453,11 +462,11 @@ mod tests {
         let (cap, pdf) = fake_pass(&root);
         let restore = root.join("restore");
         std::fs::write(&restore, "not a folder").unwrap();
-        assert!(save(&restore, &cap, &pdf, &texts(), &manifest()).is_err());
+        assert!(save(&restore, &cap, &pdf, &texts(), manifest()).is_err());
     }
 
     #[test]
-    fn a_text_key_that_leaves_the_folder_is_refused() {
+    fn external_text_is_omitted_and_the_remaining_snapshot_is_incomplete() {
         let root = tmp("outside");
         let (cap, pdf) = fake_pass(&root);
         let restore = root.join("restore");
@@ -466,7 +475,28 @@ mod tests {
         let mut t = texts();
         // on Windows a drive-letter \input (C:/shared/macros) gives an absolute key like this
         t.insert(outside.to_string_lossy().into_owned(), "snapshot".into());
-        assert!(save(&restore, &cap, &pdf, &t, &manifest()).is_err());
+        let mut record = manifest();
+        record.tex.lualatex = identity::FileStat::of(&pdf);
+        let dir = save(&restore, &cap, &pdf, &t, record).unwrap();
+        let m: Manifest =
+            serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+        assert!(!m.inputs.complete);
+        assert_eq!(m.files, manifest().files);
+        let expected = Expected {
+            support: m.support,
+            project_root: &m.project_root,
+            main: &m.main,
+            config: m.config,
+            preamble: m.preamble,
+            inputs: m.inputs,
+        };
+        let loaded = check(&restore, &expected).unwrap().unwrap();
+        assert!(loaded.inputs_changed);
+        assert_eq!(loaded.texts, texts());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("src/main.tex")).unwrap(),
+            "text"
+        );
         assert_eq!(
             std::fs::read_to_string(&outside).unwrap(),
             "the user's own text"

@@ -172,7 +172,7 @@ last one. Only page numbers and references may still change.
 
 ## Reopening a document
 
-Every layout with pages is saved in the build folder: the page
+By default each layout with pages is saved in the build folder: the page
 lists, the unit records and the PDF as hard links, the auxiliary files, and the texts the pass
 compiled. A session that opens on the same build folder checks that nothing the layout depends
 on changed (the preamble, rtex and its TeX files, the TeX installation, the settings) and
@@ -185,12 +185,16 @@ first pass always runs and replaces the restored layout.
 
 The cache under `<build>/bg/restore/` includes plain-text sources, logs and output.
 Keep it private. Disable restoration with `rtex serve --no-restore-layout` or
-`restore_layout: false`. This skips loading. The engine still writes new snapshots
-and leaves existing copies on disk until normal cache cleanup.
+`restore_layout: false` to skip both loading and saving. Existing snapshots stay on disk.
 The session publishes a new snapshot by replacing its pointer after the files are ready.
-A failed write leaves the previous snapshot selected. Linked entries and unreadable
-directories in the project input scan make the inventory incomplete, so live results
-are marked stale until the first pass.
+A failed write leaves the previous snapshot selected.
+
+The inventory ignores the main document’s own PDF and common TeX and latexmk outputs
+beside the main file. Other PDFs, bibliography inputs and files with the same name in
+other directories still count. A linked entry, an unreadable directory or a source path
+that cannot safely be stored under `src/` makes the inventory incomplete. The engine
+omits those source copies, suppresses saved diagnostics and flags live context as stale
+until the first pass.
 
 Matching first strips a shared prefix and suffix. For the remaining spans it stores
 one row of lengths and one direction bit per pair. Above 25 million pairs the middle

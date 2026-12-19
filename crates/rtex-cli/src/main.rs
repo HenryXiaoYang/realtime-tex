@@ -120,8 +120,7 @@ enum Cmd {
         /// unchanged ones from an earlier pass's PDF.
         #[arg(long)]
         no_picture_cache: bool,
-        /// Do not install the layout the previous session saved in the build folder; the
-        /// first layout comes from a pass.
+        /// Skip loading and saving layout snapshots. Existing snapshots are left in place.
         #[arg(long)]
         no_restore_layout: bool,
         /// Write diagnostics here: a bundle per engine failure (request source, context,

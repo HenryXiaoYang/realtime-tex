@@ -285,6 +285,10 @@ fn save_restore(
     provisional: bool,
 ) {
     use crate::restore::{self, identity};
+    if !s.cfg.restore_layout {
+        return;
+    }
+    let started = Instant::now();
     // only the copy published for this layout: the pass's own PDF is rewritten in place by
     // the next pass in its slot, and a hard link to it would follow
     let layout_pdf = {
@@ -300,7 +304,6 @@ fn save_restore(
         }
         published
     };
-    let tracked: std::collections::BTreeSet<String> = texts.keys().cloned().collect();
     let manifest = restore::Manifest {
         format: restore::RESTORE_FORMAT,
         rtex: env!("CARGO_PKG_VERSION").into(),
@@ -313,11 +316,8 @@ fn save_restore(
         main: s.cfg.main_file.clone(),
         config: saved_config(&s.cfg),
         preamble: restore::preamble_key(texts, &s.cfg.main_file),
-        files: texts
-            .iter()
-            .map(|(k, v)| (k.clone(), restore::sha256_hex(v)))
-            .collect(),
-        inputs: project_inputs(s, &tracked),
+        files: BTreeMap::new(),
+        inputs: project_inputs(&s.cfg, texts),
         layout: restore::SavedLayoutFacts {
             pages: cap.json.pages,
             passes,
@@ -326,8 +326,14 @@ fn save_restore(
         },
     };
     let root = s.cfg.build_dir.join("bg").join("restore");
-    if let Err(e) = restore::save(&root, cap, &layout_pdf, texts, &manifest) {
+    if let Err(e) = restore::save(&root, cap, &layout_pdf, texts, manifest) {
         log::warn!("saving the layout for the next session: {e:#}");
+    } else {
+        log::debug!(
+            "saved {} pages for restore in {:?}",
+            cap.json.pages,
+            started.elapsed()
+        );
     }
 }
 
@@ -340,17 +346,45 @@ pub(super) fn saved_config(cfg: &super::SessionConfig) -> crate::restore::SavedC
     }
 }
 
-/// The project's files other than the tracked texts, as a save records them and a restore
-/// compares them: the build folder and hidden files left out.
+/// Use the same exclusions at save and open. Only the main file's own outputs
+/// are excluded, so a figure PDF or another job's files still invalidate the layout.
 pub(super) fn project_inputs(
-    s: &Shared,
-    tracked: &std::collections::BTreeSet<String>,
+    cfg: &super::SessionConfig,
+    texts: &BTreeMap<String, String>,
 ) -> crate::restore::identity::InputStats {
-    crate::restore::identity::InputStats::walk(
-        &s.cfg.project_root,
-        std::slice::from_ref(&s.cfg.build_dir),
-        tracked,
-        crate::restore::identity::INPUT_WALK_CAP,
+    use crate::restore::identity::{InputStats, INPUT_WALK_CAP};
+    let mut excluded: std::collections::BTreeSet<String> = texts.keys().cloned().collect();
+    let main = Path::new(&cfg.main_file);
+    for ext in [
+        "pdf",
+        "aux",
+        "log",
+        "fls",
+        "fdb_latexmk",
+        "synctex.gz",
+        "synctex",
+        "toc",
+        "lof",
+        "lot",
+        "out",
+        "blg",
+        "bbl",
+        "bcf",
+        "run.xml",
+        "nav",
+        "snm",
+        "vrb",
+        "idx",
+        "ilg",
+        "ind",
+    ] {
+        excluded.insert(crate::paths::tex(&main.with_extension(ext)));
+    }
+    InputStats::walk(
+        &cfg.project_root,
+        std::slice::from_ref(&cfg.build_dir),
+        &excluded,
+        INPUT_WALK_CAP,
     )
 }
 

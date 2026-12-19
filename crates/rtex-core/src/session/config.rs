@@ -34,9 +34,8 @@ pub struct SessionConfig {
     /// Background passes reuse unchanged pictures (tikzpicture, circuitikz) from an earlier
     /// pass's PDF instead of drawing them again (default true; `docs/how-it-works.md`).
     pub picture_cache: bool,
-    /// At open, install the layout the previous session saved in the build folder, so edits go
-    /// live before the first background pass lands (default true). Every delivered layout is
-    /// saved whatever this says (`docs/how-it-works.md`, "Reopening a document").
+    /// Save layouts with pages and restore the last one before the first pass (default true).
+    /// False skips both reads and writes and leaves existing snapshots in place.
     pub restore_layout: bool,
     /// Open with background passes paused: the first pass waits for
     /// `Session::pause_background(false)`. For tests and tools that need to look at the

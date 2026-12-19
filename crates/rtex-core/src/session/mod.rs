@@ -346,19 +346,13 @@ fn saved_layout(
 ) -> Option<crate::restore::Saved> {
     use crate::restore::{self, identity};
     let bg = cfg.build_dir.join("bg");
-    let tracked: std::collections::BTreeSet<String> = texts.keys().cloned().collect();
     let expect = restore::Expected {
         support: identity::support_hash(&tl.rtex_texdir),
         project_root: &cfg.project_root,
         main: &cfg.main_file,
         config: passes::saved_config(cfg),
         preamble: restore::preamble_key(texts, &cfg.main_file),
-        inputs: identity::InputStats::walk(
-            &cfg.project_root,
-            std::slice::from_ref(&cfg.build_dir),
-            &tracked,
-            identity::INPUT_WALK_CAP,
-        ),
+        inputs: passes::project_inputs(cfg, texts),
     };
     let saved = match restore::check(&bg.join("restore"), &expect) {
         Ok(Some(saved)) => saved,
@@ -370,6 +364,8 @@ fn saved_layout(
     };
     let job = &saved.manifest.layout.jobname;
     let layout1 = bg.join("layout-1.pdf");
+    // Match pass_deliver: file-based hosts that open the latest PDF by job name
+    // need bg/<job>.pdf too. Version-aware hosts (including Desktop) use layout-1.pdf.
     let main_pdf = bg.join(format!("{job}.pdf"));
     let _ = std::fs::remove_file(&main_pdf);
     for (from, to) in [

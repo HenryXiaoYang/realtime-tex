@@ -150,7 +150,7 @@ impl TexIdentity {
 /// size and time of each, by `/`-separated path relative to the project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InputStats {
-    /// False when the walk stopped at its cap; such a record never proves nothing changed.
+    /// False if an input was omitted or the walk was incomplete. Live results then flag stale context.
     pub complete: bool,
     pub files: BTreeMap<String, (u64, i64)>,
 }

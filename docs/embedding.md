@@ -98,7 +98,7 @@ briefly. The live engine and the background passes run on their own threads.
 | `trusted_macros` | `trusted_macros` | | none | macros you vouch for, treated as allow-listed |
 | `unit_envs` | `unit_envs` | | none | extra environments to treat like theorems (found automatically from `\newtheorem`) |
 | `picture_cache` | `picture_cache` | `--no-picture-cache` | on | reuse unchanged TikZ pictures from earlier passes |
-| `restore_layout` | `restore_layout` | `--no-restore-layout` | on | at open, install the layout the previous session saved in the build folder ([reopening a document](#reopening-a-document)) |
+| `restore_layout` | `restore_layout` | `--no-restore-layout` | on | save layouts and install the previous session’s layout at open ([reopening a document](#reopening-a-document)) |
 | `start_background_paused` | | | off | open with background passes paused until `pause_background(false)` (Rust only; for tests and tools) |
 | `warm_background` | `warm_background` | | on | keep a standby engine with the preamble loaded for passes |
 | `fast_on_stale_context` | `fast_on_stale_context` | | on | deliver live results even when something before the unit changed since the last pass |
@@ -188,7 +188,7 @@ contains it. Keep the newer ones and move them to the new `placements`.
 
 ### Reopening a document
 
-Every layout with pages is saved in the build folder (`bg/restore/`), so keep the build folder
+By default, each layout with pages is saved in the build folder (`bg/restore/`), so keep the build folder
 between sessions of the same document. A session that opens on it installs the saved layout
 before its first pass, if the preamble, the rtex version, the TeX installation and the settings
 are the same. The session then sends, in addition to what a normal start sends:
@@ -212,10 +212,12 @@ edit there waits for the pass or borrows a neighbour's context. Live results aft
 in every other file once any file changed, carry `context_stale`; so does every live result when
 one of the project's other files (an image, the `.bib`) changed. The saved diagnostics are sent
 only when no file changed. When the save is missing, damaged or made under other conditions, the
-session starts as it would without one. Set `restore_layout` off to always start from a pass.
-This controls loading only. Even when disabled, delivered layouts with pages are saved
-under `<build>/bg/restore/`, including plain-text sources, logs and output. Use a private
-build directory and remove it after the session if those copies should be discarded.
+session starts as it would without one.
+
+Set `restore_layout` to false to skip both loading and saving snapshots, including provisional
+ones. Existing copies under `<build>/bg/restore/` can contain plain-text sources, logs and
+output. Remove that directory after closing the session to discard them. Ordinary build
+outputs are unaffected.
 
 ### The others
 
