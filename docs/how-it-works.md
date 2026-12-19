@@ -185,7 +185,8 @@ first pass always runs and replaces the restored layout.
 
 The cache under `<build>/bg/restore/` includes plain-text sources, logs and output.
 Keep it private. Disable restoration with `rtex serve --no-restore-layout` or
-`restore_layout: false`. Disabling restoration does not delete existing copies.
+`restore_layout: false`. This skips loading. The engine still writes new snapshots
+and leaves existing copies on disk until normal cache cleanup.
 The session publishes a new snapshot by replacing its pointer after the files are ready.
 A failed write leaves the previous snapshot selected. Linked entries and unreadable
 directories in the project input scan make the inventory incomplete, so live results

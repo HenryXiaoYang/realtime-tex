@@ -10,7 +10,7 @@
   as the live engine is ready. Units whose text changed while the document was closed have no
   saved placement, and live results after a change are marked `context_stale`; the first pass
   always runs. On by default; `restore_layout` (C/JSON) or `rtex serve --no-restore-layout`
-  turns it off. The cache contains plain-text sources and output. A failed save preserves
+  disables loading. The engine still saves plain-text sources and output. A failed save preserves
   the previous snapshot. Incomplete input scans mark live results stale until the first pass.
 
 ### Fixed

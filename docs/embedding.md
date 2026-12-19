@@ -213,6 +213,9 @@ in every other file once any file changed, carry `context_stale`; so does every 
 one of the project's other files (an image, the `.bib`) changed. The saved diagnostics are sent
 only when no file changed. When the save is missing, damaged or made under other conditions, the
 session starts as it would without one. Set `restore_layout` off to always start from a pass.
+This controls loading only. Even when disabled, delivered layouts with pages are saved
+under `<build>/bg/restore/`, including plain-text sources, logs and output. Use a private
+build directory and remove it after the session if those copies should be discarded.
 
 ### The others
 
