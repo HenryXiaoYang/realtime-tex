@@ -73,6 +73,32 @@ fn wait_layout(s: &Session) -> Event {
     ev.expect("layout update")
 }
 
+#[test]
+fn start_background_paused_holds_the_first_pass() {
+    if rtex_core::texlive::TexLive::discover().is_err() {
+        eprintln!("SKIP: no lualatex");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("rtex-session-{}-paused", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let project = root.join("project");
+    generate(2, Variant::Pure, FontSet::Pagella, 11, &project).unwrap();
+    let mut cfg = SessionConfig::new(&project, "main.tex");
+    cfg.build_dir = root.join("build");
+    cfg.debounce = Duration::from_millis(50);
+    cfg.start_background_paused = true;
+    let s = Session::open(cfg).unwrap();
+    let (held, _) = wait(&s, 10, |e| matches!(e, Event::LayoutUpdate { .. }));
+    assert!(held.is_none(), "a layout arrived while passes were paused");
+    s.pause_background(false);
+    match wait_layout(&s) {
+        Event::LayoutUpdate { compile, .. } => {
+            assert_eq!(compile, rtex_core::session::CompileStatus::Ok)
+        }
+        _ => unreachable!(),
+    }
+}
+
 fn step(name: &str) {
     eprintln!("[test] {name}");
 }
