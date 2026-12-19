@@ -170,6 +170,31 @@ not the plot.
 more, rtex delivers each finished pass right away (`Converging`) instead of waiting for the
 last one. Only page numbers and references may still change.
 
+## Reopening a document
+
+Every layout with pages is saved in the build folder: the page
+lists, the unit records and the PDF as hard links, the auxiliary files, and the texts the pass
+compiled. A session that opens on the same build folder checks that nothing the layout depends
+on changed (the preamble, rtex and its TeX files, the TeX installation, the settings) and
+installs it before its first pass, so edits go live as soon as the live engine is ready rather
+than when the first pass lands, which on a long document can take minutes. Saved units are
+matched to the current text paragraph by paragraph: a unit whose text changed while the
+document was closed is dropped, and live results after it, and in every other file of the
+document, are marked `context_stale`. The
+first pass always runs and replaces the restored layout.
+
+The cache under `<build>/bg/restore/` includes plain-text sources, logs and output.
+Keep it private. Disable restoration with `rtex serve --no-restore-layout` or
+`restore_layout: false`. Disabling restoration does not delete existing copies.
+The session publishes a new snapshot by replacing its pointer after the files are ready.
+A failed write leaves the previous snapshot selected. Linked entries and unreadable
+directories in the project input scan make the inventory incomplete, so live results
+are marked stale until the first pass.
+
+Matching first strips a shared prefix and suffix. For the remaining spans it stores
+one row of lengths and one direction bit per pair. Above 25 million pairs the middle
+is left unmatched. The first pass supplies placements for unmatched text.
+
 ## Convergence
 
 Every layout update says how final it is:
@@ -177,7 +202,7 @@ Every layout update says how final it is:
 | State | Meaning |
 |---|---|
 | `Converged` | The auxiliary files stopped changing, nothing asked for a rerun, there were no errors, and you have not typed since the snapshot. This is what a clean LuaLaTeX build would produce. |
-| `Converging` | Another pass is needed and is already running. |
+| `Converging` | Another pass is needed and is already running. A layout restored from the previous session is `Converging` with `pass: 0` (and `restored: true`) until the first pass lands. |
 | `PassLimitReached` | Five passes did not settle (or a bibliography tool is missing). This is never reported as converged. |
 | `Stale` | You edited while the pass ran; another pass is already scheduled. |
 

@@ -98,6 +98,8 @@ briefly. The live engine and the background passes run on their own threads.
 | `trusted_macros` | `trusted_macros` | | none | macros you vouch for, treated as allow-listed |
 | `unit_envs` | `unit_envs` | | none | extra environments to treat like theorems (found automatically from `\newtheorem`) |
 | `picture_cache` | `picture_cache` | `--no-picture-cache` | on | reuse unchanged TikZ pictures from earlier passes |
+| `restore_layout` | `restore_layout` | `--no-restore-layout` | on | at open, install the layout the previous session saved in the build folder ([reopening a document](#reopening-a-document)) |
+| `start_background_paused` | | | off | open with background passes paused until `pause_background(false)` (Rust only; for tests and tools) |
 | `warm_background` | `warm_background` | | on | keep a standby engine with the preamble loaded for passes |
 | `fast_on_stale_context` | `fast_on_stale_context` | | on | deliver live results even when something before the unit changed since the last pass |
 | `bib_tool` | | | auto | `biber`, `bibtex` or none; auto picks from the files the pass writes |
@@ -178,10 +180,39 @@ and its left edge at `f.xs[j]`; then draw its items.
 | `compile` | `Ok`, `CompiledWithErrors{count}` (show the diagnostics) or `Failed` (keep showing the previous layout). |
 | `eligible_paragraphs` | the units that may go live in this layout. |
 | `wall_ms`, `passes` | how long the run took, and how many passes it needed. |
+| `restored` | `true` for the layout the previous session saved, installed before this session's first pass ([reopening a document](#reopening-a-document)). |
 
 When a layout arrives, drop live results for units whose last edit is older than the layout's
 snapshot. In practice: if `source_revision` hasn't moved since the edit, the layout already
 contains it. Keep the newer ones and move them to the new `placements`.
+
+### Reopening a document
+
+Every layout with pages is saved in the build folder (`bg/restore/`), so keep the build folder
+between sessions of the same document. A session that opens on it installs the saved layout
+before its first pass, if the preamble, the rtex version, the TeX installation and the settings
+are the same. The session then sends, in addition to what a normal start sends:
+
+- a `LayoutUpdate` with `restored: true`, `convergence` `Converging { pass: 0, reasons:
+  ["restored from the previous session"] }`, `passes: 0`, and every page in `pages_changed`.
+  Draw it as you would a pass's layout; `pdf_fallback` names the saved PDF when a page is
+  degraded. It usually arrives within seconds of opening, before or after `EngineState`
+  `Ready` (the two are not ordered). Edits go live once both have arrived, usually long before
+  the first pass lands.
+- later, the first pass's `LayoutUpdate` (`restored: false`), which replaces it. The first
+  pass always runs.
+
+The restored layout holds the text on disk at open. Its `source_revision` is the session's
+current one, so an edit made before it arrived is not in it, although the rule above would say
+so: such an edit went to the background (there was no layout to go live on) and appears with the
+first pass.
+
+Units whose text changed on disk since the save have no placement in the restored layout: an
+edit there waits for the pass or borrows a neighbour's context. Live results after a change, and
+in every other file once any file changed, carry `context_stale`; so does every live result when
+one of the project's other files (an image, the `.bib`) changed. The saved diagnostics are sent
+only when no file changed. When the save is missing, damaged or made under other conditions, the
+session starts as it would without one. Set `restore_layout` off to always start from a pass.
 
 ### The others
 
