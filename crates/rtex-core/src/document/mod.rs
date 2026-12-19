@@ -1,5 +1,6 @@
 //! Source buffers, paragraph segmentation with stable ids, and revision bookkeeping.
 
+mod align;
 mod buffer;
 mod inputs;
 mod lex;
@@ -7,6 +8,7 @@ mod segment;
 #[cfg(test)]
 mod tests;
 
+pub use align::align_spans;
 pub(crate) use inputs::find_inputs;
 pub use inputs::{
     body_setup_statements, expand_inputs, input_targets, inputted_files, load_project_files,
