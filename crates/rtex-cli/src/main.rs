@@ -120,6 +120,10 @@ enum Cmd {
         /// unchanged ones from an earlier pass's PDF.
         #[arg(long)]
         no_picture_cache: bool,
+        /// Do not install the layout the previous session saved in the build folder; the
+        /// first layout comes from a pass.
+        #[arg(long)]
+        no_restore_layout: bool,
         /// Write diagnostics here: a bundle per engine failure (request source, context,
         /// server log and stage trace) and one line per live compile in requests.log
         /// (default: $RTEX_DEBUG_DIR when set).
@@ -282,6 +286,7 @@ fn main() -> anyhow::Result<()> {
             compile_timeout_ms,
             pass_timeout_ms,
             no_picture_cache,
+            no_restore_layout,
             debug_dir,
         } => serve::run(
             project,
@@ -295,6 +300,7 @@ fn main() -> anyhow::Result<()> {
                 pass_ms: pass_timeout_ms,
             },
             !no_picture_cache,
+            !no_restore_layout,
             debug_dir,
         )?,
         Cmd::Edit {

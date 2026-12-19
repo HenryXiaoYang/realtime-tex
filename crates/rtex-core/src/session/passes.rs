@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 pub(super) fn background_thread(s: Arc<Shared>) {
     prepare_standby(&s);
+    restore_saved_layout(&s);
     while let Ok(cmd) = s.bg_signal.1.recv() {
         match cmd {
             BgCmd::Quit => break,
@@ -28,7 +29,7 @@ pub(super) fn background_thread(s: Arc<Shared>) {
                     continue;
                 }
                 // the first pass runs at once; later ones are debounced (drain Pass commands until quiet)
-                let debounce = if s.layout.lock().layout_version == 0 {
+                let debounce = if !s.first_pass_done.load(Ordering::SeqCst) {
                     Duration::from_millis(1)
                 } else {
                     s.cfg.debounce
@@ -149,17 +150,21 @@ pub(super) fn run_background_pass_inner(s: &Shared) {
     let mut on_pass = |cap: &crate::capture::CaptureResult, pass: u32| {
         // the host sees the provisional layout before the cache absorbs the pass's pictures
         // (a PDF round trip)
-        if pass_started.elapsed() >= PROVISIONAL_LAYOUT_AFTER {
-            deliver_layout(
+        if pass_started.elapsed() >= PROVISIONAL_LAYOUT_AFTER
+            && deliver_layout(
                 s,
                 t0,
                 cap,
-                pass,
-                false,
+                Origin::Pass {
+                    passes: pass,
+                    aux_stable: false,
+                    provisional: true,
+                },
                 spans_for_provisional.clone(),
                 rev,
-                true,
-            );
+            )
+        {
+            save_restore(s, cap, &texts, pass, true);
         }
         absorb(cap);
         pass_started = Instant::now();
@@ -216,16 +221,137 @@ pub(super) fn run_background_pass_inner(s: &Shared) {
     };
     absorb(&outcome.capture);
     let outcome_cap = outcome.capture;
-    deliver_layout(
+    if deliver_layout(
         s,
         t0,
         &outcome_cap,
-        outcome.passes,
-        outcome.aux_stable,
+        Origin::Pass {
+            passes: outcome.passes,
+            aux_stable: outcome.aux_stable,
+            provisional: false,
+        },
         spans,
         rev,
-        false,
-    );
+    ) {
+        save_restore(s, &outcome_cap, &texts, outcome.passes, false);
+    }
+}
+
+/// Installs and delivers the layout the previous session saved, when `Session::open` found one
+/// that applies. Saved units are matched to the files as they are now (host edits since open
+/// included); the lines after a change, and every file after a change in another, are
+/// recorded as changed since the layout so live results there carry `context_stale`.
+fn restore_saved_layout(s: &Shared) {
+    let Some(saved) = s.restore.lock().take() else {
+        return;
+    };
+    let t0 = Instant::now();
+    let cap = match crate::restore::load_capture(&saved) {
+        Ok(c) => c,
+        Err(e) => {
+            log::warn!("restoring the saved layout: {e:#}");
+            return;
+        }
+    };
+    let (spans, send_diagnostics) = {
+        let files = s.files.lock();
+        let policy = s.policy.lock().clone();
+        let inputted = s.inputted.lock().clone();
+        let r = crate::restore::spans::restored_spans(&saved.texts, &files, &policy, &inputted);
+        let rev = s.source_revision.load(Ordering::SeqCst);
+        let mut bg = s.bg_change.lock();
+        for (file, line) in &r.changed {
+            bg.entry(file.clone()).or_default().push((rev, *line));
+        }
+        for file in files.keys() {
+            let other_changed = r.changed_files.iter().any(|f| f != file);
+            if saved.inputs_changed || other_changed {
+                bg.entry(file.clone()).or_default().push((rev, 0));
+            }
+        }
+        (r.spans, r.changed_files.is_empty() && !saved.inputs_changed)
+    };
+    deliver_layout(s, t0, &cap, Origin::Restored { send_diagnostics }, spans, 0);
+}
+
+/// Saves the layout just delivered from `cap` for the next session on this build folder
+/// (`crate::restore`). Runs before the next pass starts: that pass deletes the capture files the
+/// save links. A failed save leaves the previous one in place.
+fn save_restore(
+    s: &Shared,
+    cap: &crate::capture::CaptureResult,
+    texts: &BTreeMap<String, String>,
+    passes: u32,
+    provisional: bool,
+) {
+    use crate::restore::{self, identity};
+    // only the copy published for this layout: the pass's own PDF is rewritten in place by
+    // the next pass in its slot, and a hard link to it would follow
+    let layout_pdf = {
+        let l = s.layout.lock();
+        let published = s
+            .cfg
+            .build_dir
+            .join("bg")
+            .join(format!("layout-{}.pdf", l.layout_version));
+        if l.pdf.as_ref() != Some(&published) {
+            log::info!("not saving the layout: its PDF was not published");
+            return;
+        }
+        published
+    };
+    let tracked: std::collections::BTreeSet<String> = texts.keys().cloned().collect();
+    let manifest = restore::Manifest {
+        format: restore::RESTORE_FORMAT,
+        rtex: env!("CARGO_PKG_VERSION").into(),
+        support: identity::support_hash(&s.tl.rtex_texdir),
+        tex: s
+            .tex_identity
+            .get_or_init(|| identity::TexIdentity::collect(&s.tl))
+            .clone(),
+        project_root: s.cfg.project_root.clone(),
+        main: s.cfg.main_file.clone(),
+        config: saved_config(&s.cfg),
+        preamble: restore::preamble_key(texts, &s.cfg.main_file),
+        files: texts
+            .iter()
+            .map(|(k, v)| (k.clone(), restore::sha256_hex(v)))
+            .collect(),
+        inputs: project_inputs(s, &tracked),
+        layout: restore::SavedLayoutFacts {
+            pages: cap.json.pages,
+            passes,
+            provisional,
+            jobname: cap.jobname.clone(),
+        },
+    };
+    let root = s.cfg.build_dir.join("bg").join("restore");
+    if let Err(e) = restore::save(&root, cap, &layout_pdf, texts, &manifest) {
+        log::warn!("saving the layout for the next session: {e:#}");
+    }
+}
+
+/// The settings a saved layout depends on.
+pub(super) fn saved_config(cfg: &super::SessionConfig) -> crate::restore::SavedConfig {
+    crate::restore::SavedConfig {
+        math_owner_attribute: cfg.math_owner_attribute,
+        unit_envs: cfg.unit_envs.clone(),
+        picture_cache: cfg.picture_cache,
+    }
+}
+
+/// The project's files other than the tracked texts, as a save records them and a restore
+/// compares them: the build folder and hidden files left out.
+pub(super) fn project_inputs(
+    s: &Shared,
+    tracked: &std::collections::BTreeSet<String>,
+) -> crate::restore::identity::InputStats {
+    crate::restore::identity::InputStats::walk(
+        &s.cfg.project_root,
+        std::slice::from_ref(&s.cfg.build_dir),
+        tracked,
+        crate::restore::identity::INPUT_WALK_CAP,
+    )
 }
 
 /// One pass in a standby engine: the one prepared while the user typed if its preamble is

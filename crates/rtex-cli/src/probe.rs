@@ -166,6 +166,8 @@ fn session_round_trips(
 ) -> Result<()> {
     let mut cfg = SessionConfig::new(project, main);
     cfg.build_dir = build.join("session");
+    // the round trip reads the first layout as the first pass's
+    cfg.restore_layout = false;
     let session = Session::open(cfg)?;
     let (first, _) = session.wait_for(Duration::from_secs(600), |e| {
         matches!(e, Event::LayoutUpdate { .. })
