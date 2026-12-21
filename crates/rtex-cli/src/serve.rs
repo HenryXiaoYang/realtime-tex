@@ -25,6 +25,7 @@ pub fn run(
     math_owner_attribute: Option<u16>,
     timeouts: Timeouts,
     picture_cache: bool,
+    restore_layout: bool,
     debug_dir: Option<PathBuf>,
 ) -> Result<()> {
     let mut cfg = SessionConfig::new(project, main);
@@ -36,6 +37,7 @@ pub fn run(
         cfg.pass_timeout = Duration::from_millis(ms);
     }
     cfg.picture_cache = picture_cache;
+    cfg.restore_layout = restore_layout;
     cfg.math_owner_attribute = math_owner_attribute;
     if debug_dir.is_some() {
         cfg.debug_dir = debug_dir;
@@ -184,7 +186,10 @@ pub fn edit_once(
     text: String,
     wait_s: u64,
 ) -> Result<()> {
-    let session = Session::open(SessionConfig::new(project, main.clone()))?;
+    let mut cfg = SessionConfig::new(project, main.clone());
+    // the first layout this waits for must come from a pass, not from the saved one
+    cfg.restore_layout = false;
+    let session = Session::open(cfg)?;
     let (first, _) = session.wait_for(Duration::from_secs(wait_s), |e| {
         matches!(e, rtex_core::Event::LayoutUpdate { .. })
     });

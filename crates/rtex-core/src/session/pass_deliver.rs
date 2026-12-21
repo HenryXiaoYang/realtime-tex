@@ -46,6 +46,7 @@ pub(super) fn layout_failed(s: &Shared, t0: Instant, rev: Revision, msg: String)
             placements: vec![],
             eligible_paragraphs: vec![],
             pdf_fallback: None,
+            restored: false,
             wall_ms: t0.elapsed().as_millis() as u64,
         })
         .ok();
@@ -72,45 +73,97 @@ pub(super) fn withdraw_fast_failures(s: &Shared, rev: Revision) {
     }
 }
 
-/// Install a pass's capture as the current layout and tell the host. `provisional`: a pass of a
-/// run that is not stable yet (another pass follows); the layout is usable, its convergence is
-/// `Converging`.
-#[allow(clippy::too_many_arguments)]
+/// The reason a restored layout's convergence gives.
+pub(super) const RESTORED_REASON: &str = "restored from the previous session";
+
+/// Where a delivered layout comes from.
+pub(super) enum Origin {
+    /// A background pass (`provisional`: another pass of the run is still running).
+    Pass {
+        passes: u32,
+        aux_stable: bool,
+        provisional: bool,
+    },
+    /// The layout the previous session saved, before this session's first pass. Its
+    /// diagnostics are sent only when no file changed since (their lines would be off).
+    Restored { send_diagnostics: bool },
+}
+
+/// Installs a layout as the current one and tells the host. A pass's `provisional` layout is
+/// one of a run that is not stable yet (another pass follows): usable, its convergence is
+/// `Converging`. False when nothing was installed (a failed compile or install); a restored
+/// layout that cannot be installed sends nothing, so the session starts as it would without
+/// a save.
 pub(super) fn deliver_layout(
     s: &Shared,
     t0: Instant,
     cap: &crate::capture::CaptureResult,
-    passes: u32,
-    aux_stable: bool,
+    origin: Origin,
     spans: Vec<SnapshotSpan>,
     rev: Revision,
-    provisional: bool,
-) {
+) -> bool {
+    let (passes, aux_stable, provisional, restored, send_diagnostics) = match origin {
+        Origin::Pass {
+            passes,
+            aux_stable,
+            provisional,
+        } => (passes, aux_stable, provisional, false, true),
+        Origin::Restored { send_diagnostics } => (0, true, false, true, send_diagnostics),
+    };
     withdraw_fast_failures(s, rev);
     let (diagnostics, errors, compile) = pass_diagnostics(s, cap);
-    if compile == CompileStatus::Ok {
+    if compile == CompileStatus::Ok && !restored {
         // the state the live engine starts units from no longer comes from text that crashed it
         s.live.lock().on_clean_pass(rev);
     }
     if compile == CompileStatus::Failed {
+        if restored {
+            log::info!("not restoring the saved layout: its log reports no pages");
+            return false;
+        }
         send_no_pages(s, t0, rev, passes, diagnostics, compile);
-        return;
+        return false;
     }
     let (changed, versions, placements, eligible, eligible_strict, pdf) = {
         // lock order everywhere: files, then layout, then policy (apply_edit holds the first two
         // together)
         let files = s.files.lock();
         let mut layout = s.layout.lock();
-        let changed = match layout.install(cap, spans, rev) {
+        let installed = if restored {
+            // into a scratch store, swapped in only when all of it installed: a damaged save
+            // must leave the session as a normal start does, with nothing half-installed
+            let mut scratch = LayoutStore::default();
+            let r = install(&mut scratch, cap, spans, rev, true);
+            if r.is_ok() {
+                *layout = scratch;
+            }
+            r
+        } else {
+            install(&mut layout, cap, spans, rev, false)
+        };
+        let changed = match installed {
             Ok(c) => {
-                publish_layout_pdf(s, cap, &mut layout);
+                if !restored {
+                    s.first_pass_done.store(true, Ordering::SeqCst);
+                }
+                if restored {
+                    // open linked the saved PDF here; copying it onto its own link would
+                    // truncate it
+                    layout.pdf = Some(s.cfg.build_dir.join("bg").join("layout-1.pdf"));
+                } else {
+                    publish_layout_pdf(s, cap, &mut layout);
+                }
                 c
             }
             Err(e) => {
                 drop(layout);
                 drop(files);
+                if restored {
+                    log::info!("not restoring the saved layout: {e:#}");
+                    return false;
+                }
                 layout_failed(s, t0, rev, format!("install layout: {e}"));
-                return;
+                return false;
             }
         };
         let versions = Versions {
@@ -134,11 +187,26 @@ pub(super) fn deliver_layout(
             layout.pdf.clone(),
         )
     };
-    warm_engine(s, rev, &eligible_strict);
+    warm_engine(
+        s,
+        if restored {
+            s.source_revision.load(Ordering::SeqCst)
+        } else {
+            rev
+        },
+        &eligible_strict,
+    );
     // borrowed contexts, live rows and placements are superseded by the new placements, and
     // facts tagged with an older layout no longer apply
     s.live.lock().on_new_layout(versions.layout_version);
-    let convergence = convergence_of(s, rev, passes, aux_stable, provisional, errors);
+    let convergence = if restored {
+        Convergence::Converging {
+            pass: 0,
+            reasons: vec![RESTORED_REASON.into()],
+        }
+    } else {
+        convergence_of(s, rev, passes, aux_stable, provisional, errors)
+    };
     *s.convergence.lock() = Some(convergence.clone());
     let pages_changed: Vec<PageUpdate> = {
         let layout = s.layout.lock();
@@ -156,12 +224,14 @@ pub(super) fn deliver_layout(
     };
     let pages_total = cap.json.pages;
     // also when empty: the set replaces the previous pass's, so fixed errors go away
-    s.events
-        .send(Event::Diagnostics {
-            source: "background".into(),
-            items: diagnostics,
-        })
-        .ok();
+    if send_diagnostics {
+        s.events
+            .send(Event::Diagnostics {
+                source: "background".into(),
+                items: diagnostics,
+            })
+            .ok();
+    }
     // the fallback is named whenever the layout has a degraded page, changed in this
     // layout or not: a host that keeps one PDF per layout needs the current file
     let any_degraded = {
@@ -179,12 +249,14 @@ pub(super) fn deliver_layout(
             placements,
             eligible_paragraphs: eligible,
             pdf_fallback: if any_degraded { pdf } else { None },
+            restored,
             wall_ms: t0.elapsed().as_millis() as u64,
         })
         .ok();
     if matches!(convergence, Convergence::Stale { .. }) {
         s.bg_signal.0.send(BgCmd::Pass).ok();
     }
+    true
 }
 
 /// The pass's diagnostics, how many are errors, and what that makes of the compile.
@@ -246,9 +318,33 @@ fn send_no_pages(
             placements: vec![],
             eligible_paragraphs: vec![],
             pdf_fallback: None,
+            restored: false,
             wall_ms: t0.elapsed().as_millis() as u64,
         })
         .ok();
+}
+
+/// `LayoutStore::install`; for a restored layout, also drops the mappings of the saved spans
+/// whose text changed (`restore::spans`), which were installed under placeholder ids.
+fn install(
+    layout: &mut LayoutStore,
+    cap: &crate::capture::CaptureResult,
+    spans: Vec<SnapshotSpan>,
+    rev: Revision,
+    restored: bool,
+) -> anyhow::Result<Vec<i64>> {
+    let placeholders: std::collections::HashSet<ParaId> = if restored {
+        spans
+            .iter()
+            .map(|sp| sp.id)
+            .filter(|id| id.0 >= crate::restore::spans::PLACEHOLDER_BASE)
+            .collect()
+    } else {
+        Default::default()
+    };
+    let changed = layout.install(cap, spans, rev)?;
+    layout.unmap_spans(&placeholders);
+    Ok(changed)
 }
 
 /// Copies the pass's PDF to `layout-<version>.pdf`, the file hosts draw degraded pages from.
@@ -259,6 +355,9 @@ fn publish_layout_pdf(s: &Shared, cap: &crate::capture::CaptureResult, layout: &
     let v = layout.layout_version;
     let bg = s.cfg.build_dir.join("bg");
     let stable = bg.join(format!("layout-{v}.pdf"));
+    // a new file, never a copy onto the old one: the name may be a hard link to a saved
+    // layout's PDF (a restore that failed after open linked it), which a copy would rewrite
+    let _ = std::fs::remove_file(&stable);
     match std::fs::copy(&cap.pdf, &stable) {
         Ok(_) => {
             layout.pdf = Some(stable.clone());

@@ -34,6 +34,13 @@ pub struct SessionConfig {
     /// Background passes reuse unchanged pictures (tikzpicture, circuitikz) from an earlier
     /// pass's PDF instead of drawing them again (default true; `docs/how-it-works.md`).
     pub picture_cache: bool,
+    /// Save layouts with pages and restore the last one before the first pass (default true).
+    /// False skips both reads and writes and leaves existing snapshots in place.
+    pub restore_layout: bool,
+    /// Open with background passes paused: the first pass waits for
+    /// `Session::pause_background(false)`. For tests and tools that need to look at the
+    /// session before its first pass; hosts leave it off.
+    pub start_background_paused: bool,
     /// Observe opaque host ids carried by this LuaTeX attribute (off by default).
     pub math_owner_attribute: Option<u16>,
     /// Debugging: a directory the session writes diagnostics into (default: `$RTEX_DEBUG_DIR`
@@ -90,6 +97,8 @@ impl SessionConfig {
             warm_background: true,
             eligibility: EligibilityMode::Probe,
             picture_cache: true,
+            restore_layout: true,
+            start_background_paused: false,
             math_owner_attribute: None,
             debug_dir: std::env::var_os("RTEX_DEBUG_DIR")
                 .filter(|v| !v.is_empty())

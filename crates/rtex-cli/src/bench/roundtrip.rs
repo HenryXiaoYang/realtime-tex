@@ -77,6 +77,8 @@ pub fn roundtrip(
         .to_string();
     let mut cfg = SessionConfig::new(project, "main.tex");
     cfg.build_dir = build.join(&name);
+    // timings start from the first pass's layout, never a saved one
+    cfg.restore_layout = false;
     // the benchmark measures; the gates judge the 5 ms budget, so the session must not re-route
     cfg.fast_budget = Duration::from_millis(500);
     let session = Session::open(cfg)?;

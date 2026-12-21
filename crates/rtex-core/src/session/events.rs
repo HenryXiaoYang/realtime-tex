@@ -108,6 +108,9 @@ pub enum Event {
         placements: Vec<ParagraphPlacement>,
         eligible_paragraphs: Vec<ParaId>,
         pdf_fallback: Option<PathBuf>,
+        /// The layout the previous session saved in the build folder, installed before this
+        /// session's first pass (`Converging { pass: 0 }`); the first pass replaces it.
+        restored: bool,
         wall_ms: u64,
     },
     Diagnostics {
