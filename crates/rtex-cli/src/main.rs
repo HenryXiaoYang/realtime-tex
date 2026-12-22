@@ -150,7 +150,7 @@ enum Cmd {
     /// Convert a binary display list to its JSON mirror.
     Dl2json { file: PathBuf },
     /// Check the installation: rtex's support files and LuaLaTeX. Exit status 1 when the
-    /// support files are missing, 2 when LuaLaTeX is.
+    /// support files are missing or `RTEX_TEXDIR` is wrong, 2 when LuaLaTeX is missing.
     Doctor,
     /// Benchmarks: in-engine line breaking (hardware factor) and warm round trips with gates.
     Bench {
@@ -176,7 +176,8 @@ enum Cmd {
         quick: bool,
     },
     /// Export a PDF through a session (clean build loop, status reported) and optionally compare
-    /// it with an independent clean lualatex build.
+    /// it with an independent clean lualatex build. Exit status 1 when no PDF is written, the
+    /// document has LaTeX errors or does not converge, or the comparison differs.
     Export {
         #[arg(long)]
         project: PathBuf,
@@ -404,7 +405,8 @@ fn doctor() {
 }
 
 /// `rtex export`: a PDF through a session and, with `--check`, its comparison with an
-/// independent clean build. Exits 1 when they differ or the export did not converge.
+/// independent clean build. Exits 1 when no PDF was written, the export did not converge (LaTeX
+/// errors included) or the two differ.
 fn export(project: PathBuf, main: String, out: PathBuf, check: bool) -> anyhow::Result<()> {
     let session = rtex_core::Session::open(rtex_core::SessionConfig::new(&project, main.clone()))?;
     let job = session.export_pdf(&out);
@@ -427,6 +429,11 @@ fn export(project: PathBuf, main: String, out: PathBuf, check: bool) -> anyhow::
         status, converged, passes, path
     );
     session.close();
+    // before the comparison, which would read an older file at `out`
+    if path.is_none() {
+        anyhow::bail!("no PDF written to {}", out.display());
+    }
+    let mut ok = converged;
     if check {
         let tl = rtex_core::texlive::TexLive::discover()?;
         let tmp = std::env::temp_dir().join(format!("rtex-export-check-{}", std::process::id()));
@@ -447,9 +454,10 @@ fn export(project: PathBuf, main: String, out: PathBuf, check: bool) -> anyhow::
             d.differences.iter().take(3).collect::<Vec<_>>()
         );
         let _ = std::fs::remove_dir_all(&tmp);
-        if !d.equal || !converged {
-            std::process::exit(1);
-        }
+        ok &= d.equal;
+    }
+    if !ok {
+        std::process::exit(1);
     }
     Ok(())
 }

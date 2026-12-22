@@ -16,6 +16,11 @@
 
 ### Fixed
 
+- `rtex export` exits 1 when it writes no PDF or the document has LaTeX errors or does not
+  converge; without `--check` it always exited 0. It still writes the PDF when there is one.
+- A wrong `RTEX_TEXDIR` (no `rtex-dl.lua` in it) is an error: `rtex doctor` reports it and
+  exits 1, and a session does not open, instead of starting without rtex's support files. A
+  relative `RTEX_TEXDIR` now works.
 - A breakable box (tcolorbox) split over pages had no place in the layout, so the editor could
   not move between its source and the preview: each part is drawn in its own picture, which the
   capture records as a unit of its own, and a span with several units was left unmapped. Those
