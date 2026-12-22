@@ -16,6 +16,12 @@
 
 ### Fixed
 
+- A figure whose file was overwritten while the document is open went back to its old size and
+  picture at the next live edit in its paragraph, also after a full compile, until the live
+  engine restarted. Live compiles now read an overwritten file again (found with
+  HenryXiaoYang/realtime-tex-vsc-plugin#55).
+- An image used again after another one took over that one's entry in `images_info`: with
+  `a`, `b`, `a` on a page the preview drew `a` in the place of `b`.
 - A breakable box (tcolorbox) split over pages had no place in the layout, so the editor could
   not move between its source and the preview: each part is drawn in its own picture, which the
   capture records as a unit of its own, and a span with several units was left unmapped. Those

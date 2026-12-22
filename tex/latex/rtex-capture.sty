@@ -56,7 +56,6 @@
 % Map image resource indices to files so IMAGE display-list items can name their source.
 \AddToHook{package/graphicx/after}{%
   \AddToHook{cmd/Gin@setfile/after}{%
-    \directlua{rtex_capture.image(\number\lastsavedimageresourceindex,
-      "\luaescapestring{\Gin@base\Gin@ext}", "\luaescapestring{\Gin@page}",
+    \directlua{rtex_capture.image("\luaescapestring{\Gin@base\Gin@ext}", "\luaescapestring{\Gin@page}",
       \number\lastsavedimageresourcepages)}}}
 \endinput

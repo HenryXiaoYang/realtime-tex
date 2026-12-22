@@ -62,6 +62,27 @@ M.round_xn_over_d = F.round_xn_over_d
 M.tex_round = F.tex_round
 M.set_expansion_denominator = F.set_expansion_denominator
 
+-- The graphicx hook (cmd/Gin@setfile/after): files `images[index]` for the image in the box
+-- that \Gin@setfile just put at the end of the current list. The index is the image rule's own,
+-- which the IMAGE items carry; \lastsavedimageresourceindex is an object number, and belongs to
+-- another image when this one is used again. The page count is only right for a new image, so
+-- the first record of an index stays.
+local function image_index(n)
+  while n do
+    if n.id == rule_id and n.subtype == 2 then return n.index end
+    local index = (n.id == hlist_id or n.id == vlist_id) and image_index(n.head)
+    if index then return index end
+    n = n.next
+  end
+end
+function M.note_image(images, file, page, pages)
+  local index = image_index(tex.nest.top.tail)
+  local key = tostring(index)
+  if index and not images[key] then
+    images[key] = { index = index, file = file, page = tonumber(page) or 1, pages = pages }
+  end
+end
+
 ---------------------------------------------------------------------------------------------
 -- Traversal state. One state per traversal; items are appended to the current line or to
 -- "other" (page material outside tagged lines).
