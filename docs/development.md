@@ -39,7 +39,8 @@ scripts/install-texlive.sh
 source build/texlive.env          # puts lualatex on PATH and sets RTEX_TEXLIVE_BIN
 ```
 
-An existing full TeX Live (or MacTeX) works too: `export RTEX_TEXLIVE_BIN=/Library/TeX/texbin`.
+The script is for development and CI. To use rtex, [install TeX yourself](installing-tex.md). A full
+TeX Live (or MacTeX) also works here: `export RTEX_TEXLIVE_BIN=/Library/TeX/texbin`.
 
 ## Building and testing
 
@@ -63,6 +64,7 @@ The integration tests in `crates/rtex-core/tests/`:
 | `engine_robustness.rs` | errors, runaway loops, the watchdog, leaked definitions, large results, request order, math alphabets after `\bm` |
 | `convergence.rs` | a converged layout equals a fresh run; the capture package does not change the PDF; biber and degraded pages |
 | `bibliography.rs` | biblatex in a fresh session, makeindex and imakeidx, glossaries |
+| `missing_biber.rs` | a document that needs biber shows and exports its pages without it |
 | `standby.rs` | the standby engine gives the same layout as a fresh run |
 | `capture_groups.rs` | paragraphs that start inside a group |
 | `twocolumn.rs` | every unit of a two-column document has its lines as rows |

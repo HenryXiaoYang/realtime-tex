@@ -14,7 +14,7 @@ pub use standby::{StandbySpec, WarmEngine};
 
 use crate::capture::CaptureResult;
 use crate::texlive::TexLive;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use auxfiles::*;
 use index::*;
 use std::collections::BTreeMap;
@@ -34,6 +34,9 @@ pub struct PassOutcome {
     pub capture: CaptureResult,
     pub passes: u32,
     pub bib_ran: bool,
+    /// Why the bibliography program could not be started (not installed); the pages are the
+    /// ones TeX set without it.
+    pub bib_error: Option<String>,
     pub aux_stable: bool,
 }
 
@@ -153,6 +156,7 @@ pub fn run_pass_with_runner(
     let mut sig_before = aux_signature(aux_dir, &jobname);
     // what the bibliography program last ran on (`bib_input`)
     let mut bib_ran_on = None;
+    let mut bib_error = None;
     let mut indexed = BTreeMap::new();
     let mut last: Option<CaptureResult> = None;
     let mut passes = 0;
@@ -207,9 +211,18 @@ pub fn run_pass_with_runner(
                 sep = crate::paths::SEARCH_SEP
             );
             cmd.env("BIBINPUTS", &search).env("BSTINPUTS", &search);
-            let out = cmd.output().with_context(|| format!("running {tool}"))?;
-            if !out.status.success() {
-                log::warn!("{tool} failed: {}", String::from_utf8_lossy(&out.stderr));
+            bib_error = None;
+            match cmd.output() {
+                Ok(out) if !out.status.success() => {
+                    log::warn!("{tool} failed: {}", String::from_utf8_lossy(&out.stderr))
+                }
+                Err(e) => {
+                    log::warn!("running {tool}: {e}");
+                    bib_error = Some(format!(
+                        "{tool} could not be run, so the bibliography is not up to date: {e}"
+                    ));
+                }
+                _ => {}
             }
             bib_ran_on = bib_now;
         }
@@ -232,7 +245,8 @@ pub fn run_pass_with_runner(
     Ok(PassOutcome {
         capture: last.unwrap(),
         passes,
-        bib_ran: bib_ran_on.is_some(),
+        bib_ran: bib_ran_on.is_some() && bib_error.is_none(),
+        bib_error,
         aux_stable: stable,
     })
 }

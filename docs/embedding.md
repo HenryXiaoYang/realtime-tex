@@ -17,8 +17,8 @@ is an example of a complete host.
 
 ## Prerequisites
 
-rtex needs a TeX Live installation with LuaLaTeX. It finds `lualatex` on `PATH`, or in the
-directory named by `RTEX_TEXLIVE_BIN`.
+rtex needs a TeX Live or MiKTeX with LuaLaTeX, [installed by the user](installing-tex.md). It finds
+`lualatex` on `PATH`, or in the directory named by `RTEX_TEXLIVE_BIN`.
 
 It also needs its own TeX and Lua support files. rtex looks for them in this order:
 1. `$RTEX_TEXDIR`;

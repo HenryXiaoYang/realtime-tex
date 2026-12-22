@@ -74,7 +74,7 @@ LuaLaTeX 进程，然后把排好的新行交给编辑器绘制。完整编译�
 每个 [release](https://github.com/HenryXiaoYang/realtime-tex/releases/latest) 都附带预编译的二进制包，支持
 Linux（x86_64、arm64）、macOS（Apple 芯片、Intel）和 Windows（x86_64）。每个压缩包包含 `rtex` 命令、C 库和头文件，
 以及 rtex 的 TeX 支持文件。解压到任意位置后运行 `bin/rtex doctor`，即可检查 rtex 能否找到它的文件和你的 LuaLaTeX。
-你仍然需要带 LuaLaTeX 的 TeX Live，精简版的安装方法见下文。
+rtex 不会替你安装 LuaLaTeX，请自行[安装 TeX Live 或 MiKTeX](docs/installing-tex.md)。
 
 ```sh
 # Linux x86_64；其他压缩包为 rtex-aarch64-unknown-linux-gnu.tar.gz、
@@ -85,14 +85,17 @@ rtex-*/bin/rtex doctor
 
 ## 从源码动手试试
 
-你需要 [Rust](https://rustup.rs) 和带 LuaLaTeX 的 TeX Live。下面的脚本会把一个精简版 TeX Live 安装到
-`build/texlive`（大约 15 分钟；在 Windows 上请在 Git Bash 中运行）。也可以使用已有的 TeX Live 或 MacTeX：
-把 `RTEX_TEXLIVE_BIN` 设为它的 `bin` 目录即可。
+你需要 [Rust](https://rustup.rs) 和带 LuaLaTeX 的 TeX Live 或 MiKTeX，后者请[自行安装](docs/installing-tex.md)。
+如果 `lualatex` 不在 `PATH` 中，把 `RTEX_TEXLIVE_BIN` 设为它所在的目录。下面的测试书还需要 TeX Gyre 字体：
+完整版 TeX Live 已自带；精简版请运行 `tlmgr install tex-gyre tex-gyre-math`
+（Debian 和 Ubuntu：`sudo apt install fonts-texgyre fonts-texgyre-math`）。
+在中国大陆安装 TeX Live 时，可以给安装程序加上
+`--repository https://mirrors.tuna.tsinghua.edu.cn/CTAN/systems/texlive/tlnet`，从清华镜像下载。
 
 ```sh
 git clone https://github.com/HenryXiaoYang/realtime-tex && cd realtime-tex
-scripts/install-texlive.sh && source build/texlive.env
 cargo build --release
+target/release/rtex doctor        # 显示 rtex 找到的 lualatex
 
 # 生成一本 10 页的测试书，做一次实时编辑，并打印返回的结果
 target/release/rtex gen-book --pages 10 --out build/fx/book-10
@@ -125,6 +128,7 @@ rtex 可以作为 Rust crate、C 库（`include/rtex.h`）或以 JSON 行通信�
 
 | | |
 |---|---|
+| [Installing TeX](docs/installing-tex.md) | 在 Windows、macOS 和 Linux 上安装 TeX Live 或 MiKTeX，以及 rtex 如何找到它 |
 | [Live editing](docs/live-editing.md) | 哪些内容随输入更新、哪些需要等待、如何让它更快 |
 | [How it works](docs/how-it-works.md) | 实时引擎、后台编译，以及 rtex 如何判断哪些内容可以实时更新 |
 | [Embedding](docs/embedding.md) | Rust、C 和 JSON 行接口，事件、配置、绘制 |

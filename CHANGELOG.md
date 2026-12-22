@@ -14,6 +14,13 @@
   no longer invalidates live context. External source paths are omitted from snapshots and
   make live results stale until the first pass.
 
+### Changed
+
+- rtex leaves installing TeX to you: [Installing TeX](docs/installing-tex.md) covers TeX Live and
+  MiKTeX on Windows, macOS and Linux, and the READMEs point to it instead of
+  `scripts/install-texlive.sh`, which stays as a development and CI tool. The error for a missing
+  `lualatex` says what to install.
+
 ### Fixed
 
 - A figure whose file was overwritten while the document is open went back to its old size and
@@ -23,6 +30,11 @@
   figure open, which on Windows blocked deleting or replacing the file.
 - An image used again after another one took over that one's entry in `images_info`: with
   `a`, `b`, `a` on a page the preview drew `a` in the place of `b`.
+- `rtex export` exits 1 when it writes no PDF or the document has LaTeX errors or does not
+  converge; without `--check` it always exited 0. It still writes the PDF when there is one.
+- A wrong `RTEX_TEXDIR` (no `rtex-dl.lua` in it) is an error: `rtex doctor` reports it and
+  exits 1, and a session does not open, instead of starting without rtex's support files. A
+  relative `RTEX_TEXDIR` now works.
 - A breakable box (tcolorbox) split over pages had no place in the layout, so the editor could
   not move between its source and the preview: each part is drawn in its own picture, which the
   capture records as a unit of its own, and a span with several units was left unmapped. Those
@@ -34,6 +46,9 @@
   kept in step after each line, and a page starts with the stacks the page before left. Colour
   records also carry their real command (`set`/`push`/`pop`/`current`) instead of none
   (HenryXiaoYang/realtime-tex-vsc-plugin#54, reported by WangMeng20152019).
+- A document that needs `biber` or `bibtex` on a machine without it showed no pages and could not
+  be exported. Its pages now show with the citations unresolved and a warning that names the
+  missing program, and an export writes them with `converged: false`.
 
 ## 0.0.11 (2026-12-09)
 

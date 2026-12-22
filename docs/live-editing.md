@@ -85,7 +85,8 @@ the document. A 10-line paragraph takes about 2 ms, a one-liner a third of a mil
 - **LuaLaTeX only.** pdfLaTeX and XeLaTeX are not supported.
 - **A LaTeX kernel from 2021 or later.** rtex uses the kernel's paragraph and shipout hooks.
 - **Bibliographies and indexes:** `biber`, `bibtex` and `makeindex` run automatically when the
-  document needs them. With imakeidx, the `program=` and `options=` you give are used, and
+  document needs them. Without `biber` or `bibtex` installed, the pages show with unresolved
+  citations and a warning. With imakeidx, the `program=` and `options=` you give are used, and
   `.ist` files in the project are found. `xindy` and `makeglossaries` are not run automatically.
   glossaries' `\printnoidxglossaries` needs no external tool and works.
 - **Multi-file projects:** files reached through `\input`, `\include` and `\subfile` are
