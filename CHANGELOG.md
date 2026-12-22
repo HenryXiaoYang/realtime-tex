@@ -14,6 +14,13 @@
   no longer invalidates live context. External source paths are omitted from snapshots and
   make live results stale until the first pass.
 
+### Changed
+
+- rtex leaves installing TeX to you: [Installing TeX](docs/installing-tex.md) covers TeX Live and
+  MiKTeX on Windows, macOS and Linux, and the READMEs point to it instead of
+  `scripts/install-texlive.sh`, which stays as a development and CI tool. The error for a missing
+  `lualatex` says what to install.
+
 ### Fixed
 
 - A breakable box (tcolorbox) split over pages had no place in the layout, so the editor could

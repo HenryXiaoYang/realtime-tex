@@ -77,7 +77,7 @@ pub fn find_lualatex() -> Result<(Option<PathBuf>, PathBuf)> {
     let lualatex = match &bin_dir {
         Some(d) => d.join(crate::paths::exe("lualatex")),
         None => which("lualatex").context(
-            "lualatex not found on PATH (source build/texlive.env or set RTEX_TEXLIVE_BIN)",
+            "lualatex not found on PATH: install TeX Live or MiKTeX, or set RTEX_TEXLIVE_BIN to the directory that contains lualatex",
         )?,
     };
     if !lualatex.exists() {
