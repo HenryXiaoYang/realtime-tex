@@ -41,6 +41,9 @@ LuaLaTeX 进程，然后把排好的新行交给编辑器绘制。完整编译�
 并在首次使用时自动为你安装 rtex（需要时还会安装一个精简版 TeX Live）。打开一个 `.tex` 文件，点击编辑器标题栏上的
 预览图标（或按 Ctrl+Alt+V，Mac 上为 Cmd+Alt+V），然后开始输入即可。插件在 Linux、macOS 和 Windows 上原生运行 rtex，并会为你的平台下载预编译的引擎。
 
+刚接触 LaTeX，或者遇到了问题？[Wiki](https://github.com/HenryXiaoYang/realtime-tex/wiki)（英文）中有
+[入门教程](https://github.com/HenryXiaoYang/realtime-tex/wiki/Getting-Started)和[故障排查](https://github.com/HenryXiaoYang/realtime-tex/wiki/Troubleshooting)。
+
 本页其余部分介绍 rtex 本身，也就是该插件所基于的库。
 
 ## 有多快
@@ -118,7 +121,7 @@ rtex 可以作为 Rust crate、C 库（`include/rtex.h`）或以 JSON 行通信�
 
 ## 文档
 
-以下文档目前只有英文版。
+适合新手的指南在 [Wiki](https://github.com/HenryXiaoYang/realtime-tex/wiki) 中；下面是技术参考文档。两者目前都只有英文版。
 
 | | |
 |---|---|

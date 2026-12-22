@@ -44,6 +44,10 @@ needed, a minimal TeX Live) for you on first use. Open a `.tex` file, click the 
 the editor title bar (or press Ctrl+Alt+V, Cmd+Alt+V on a Mac), and start typing. It runs rtex
 natively on Linux, macOS and Windows, and downloads the prebuilt engine for your platform.
 
+New to LaTeX, or stuck? The [wiki](https://github.com/HenryXiaoYang/realtime-tex/wiki) has a step-by-step
+[getting started guide](https://github.com/HenryXiaoYang/realtime-tex/wiki/Getting-Started) and
+[troubleshooting](https://github.com/HenryXiaoYang/realtime-tex/wiki/Troubleshooting).
+
 The rest of this page is about rtex itself: the library the extension is built on.
 
 ## How fast
@@ -128,6 +132,9 @@ Linux, macOS and Windows. CI runs the test suite on all three against a real TeX
 LuaLaTeX is supported (not pdfLaTeX or XeLaTeX), with a LaTeX kernel from 2021 or later.
 
 ## Documentation
+
+The [wiki](https://github.com/HenryXiaoYang/realtime-tex/wiki) has the beginner-friendly guides. The pages below are the technical
+reference.
 
 | | |
 |---|---|
