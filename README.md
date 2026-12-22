@@ -83,7 +83,7 @@ of contents, margin notes, and text whose output depends on page state.
 are attached to every [release](https://github.com/HenryXiaoYang/realtime-tex/releases/latest).
 Each archive holds the `rtex` command, the C library and header, and rtex's TeX support files.
 Unpack it anywhere and run `bin/rtex doctor` to check that rtex finds its files and your
-LuaLaTeX. You still need a TeX Live with LuaLaTeX; see below for a minimal one.
+LuaLaTeX. rtex does not install LuaLaTeX: [install TeX Live or MiKTeX](docs/installing-tex.md) yourself.
 
 ```sh
 # Linux x86_64; the other archives are rtex-aarch64-unknown-linux-gnu.tar.gz,
@@ -94,14 +94,16 @@ rtex-*/bin/rtex doctor
 
 ## Try it from source
 
-You need [Rust](https://rustup.rs) and a TeX Live with LuaLaTeX. The script installs a minimal
-TeX Live into `build/texlive` (about 15 minutes; on Windows, run it from Git Bash). An existing
-TeX Live or MacTeX works too: set `RTEX_TEXLIVE_BIN` to its `bin` directory.
+You need [Rust](https://rustup.rs) and a TeX Live or MiKTeX with LuaLaTeX, which you
+[install yourself](docs/installing-tex.md). If `lualatex` is not on your `PATH`, set
+`RTEX_TEXLIVE_BIN` to the directory that contains it. The test book below also needs the TeX Gyre
+fonts. A full TeX Live has them; on a small one, run `tlmgr install tex-gyre tex-gyre-math`
+(Debian and Ubuntu: `sudo apt install fonts-texgyre fonts-texgyre-math`).
 
 ```sh
 git clone https://github.com/HenryXiaoYang/realtime-tex && cd realtime-tex
-scripts/install-texlive.sh && source build/texlive.env
 cargo build --release
+target/release/rtex doctor        # shows the lualatex that rtex found
 
 # make a 10-page test book, apply one live edit, and print what came back
 target/release/rtex gen-book --pages 10 --out build/fx/book-10
@@ -138,6 +140,7 @@ reference.
 
 | | |
 |---|---|
+| [Installing TeX](docs/installing-tex.md) | TeX Live or MiKTeX on Windows, macOS and Linux, and how rtex finds it |
 | [Live editing](docs/live-editing.md) | what updates as you type, what waits, how to make it faster |
 | [How it works](docs/how-it-works.md) | the live engine, background passes, how rtex decides what can go live |
 | [Embedding](docs/embedding.md) | Rust, C and JSON-lines APIs, events, configuration, drawing |

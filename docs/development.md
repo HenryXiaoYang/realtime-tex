@@ -39,7 +39,8 @@ scripts/install-texlive.sh
 source build/texlive.env          # puts lualatex on PATH and sets RTEX_TEXLIVE_BIN
 ```
 
-An existing full TeX Live (or MacTeX) works too: `export RTEX_TEXLIVE_BIN=/Library/TeX/texbin`.
+The script is for development and CI. To use rtex, [install TeX yourself](installing-tex.md). A full
+TeX Live (or MacTeX) also works here: `export RTEX_TEXLIVE_BIN=/Library/TeX/texbin`.
 
 ## Building and testing
 
