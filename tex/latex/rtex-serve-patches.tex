@@ -86,6 +86,8 @@
           \Gread@@pdftex{#1}%
         \else
           \rtex@Gread@pdftex{#1}%
+          % luatex.def leaves its probe open, and Windows lets nobody replace an open file
+          \closein\@inputcheck
           \ifcsname #1 image\Gin@attr@hash\endcsname
             \global\expandafter\let\csname rtex@seen@#1\endcsname\@empty
           \fi
