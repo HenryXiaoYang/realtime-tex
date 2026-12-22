@@ -81,11 +81,18 @@ fn a_document_shows_and_exports_its_pages_without_biber() {
     let (exported, _) = s.wait_for(Duration::from_secs(180), |e| {
         matches!(e, Event::PdfExported { .. })
     });
-    let Some(Event::PdfExported { status, path, .. }) = exported else {
+    let Some(Event::PdfExported {
+        status,
+        path,
+        converged,
+        ..
+    }) = exported
+    else {
         panic!("no export result");
     };
     assert_eq!(status, CompileStatus::Ok);
     assert_eq!(path, Some(out.clone()));
+    assert!(!converged, "the PDF lacks its bibliography");
     assert!(out.is_file());
     s.close();
     let _ = std::fs::remove_dir_all(&root);
