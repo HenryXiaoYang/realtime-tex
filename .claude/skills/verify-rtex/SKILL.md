@@ -20,7 +20,7 @@ RUN=my-change
 
 Ready is the line `ready: project …, evidence …`. The first build takes about a minute. Launch again after any change to a `.rs` file. Files under `tex/` are read at run time and need no rebuild.
 
-You need LuaLaTeX on `PATH`, or `RTEX_TEXLIVE_BIN` set to a TeX Live `bin` directory (`scripts/install-texlive.sh` installs a minimal one into `build/texlive`).
+You need LuaLaTeX on `PATH`, or `RTEX_TEXLIVE_BIN` set to a TeX Live `bin` directory (`scripts/install-texlive.sh` installs a minimal one into `build/texlive`; `source build/texlive.env` in each shell puts it on `PATH`). The Lua helpers below call `texluac` and `texlua` by name, so they need `PATH`.
 
 ## Doctor
 
@@ -37,9 +37,11 @@ Read `features/README.md`, then the feature file that matches what you changed. 
 ```sh
 .claude/skills/verify-rtex/scripts/serve-edit.py $RUN
 .claude/skills/verify-rtex/scripts/serve-edit.py $RUN --find 'Baseline export' --text ' and more'
+.claude/skills/verify-rtex/scripts/serve-edit.py $RUN --reopen              # edit on the layout restored from the last call
+.claude/skills/verify-rtex/scripts/serve-edit.py $RUN --export build/verify-evidence/$RUN/session.pdf   # also export the edited buffer
 ```
 
-It starts `rtex serve` on the run's project, waits for the first settled layout, sends one `edit` command, waits for the `ParagraphUpdate`, sends `request_layout` and waits for that `LayoutUpdate`. It prints a one-line JSON verdict and exits 0 only when the paragraph came back `ok` with glyphs and a layout with at least one changed page arrived.
+It starts `rtex serve` on the run's project with an empty session folder (`--reopen` keeps the last one), waits for the first settled layout, sends one `edit` command, waits for the `ParagraphUpdate`, sends `request_layout` and waits for that `LayoutUpdate`. It prints a one-line JSON verdict and exits 0 only when the paragraph came back `ok` with glyphs and a layout with at least one changed page arrived (and, with `--export`, the PDF was written, converged, and `main.tex` on disk did not change).
 
 To drive a session by hand, write one JSON object per line to `rtex serve --project build/verify-run/$RUN/project --build build/verify-run/$RUN/session`: `{"cmd":"edit","path":"main.tex","start":N,"end":N,"text":"…"}` (byte offsets), `request_layout`, `status`, `spans`, `units`, `set_document`, `export_pdf`, `quit`. Events arrive on stdout with an `event` field (`EngineState`, `LayoutUpdate`, `ParagraphUpdate`, `BackgroundScheduled`, `Diagnostics`, `PdfExported`), replies with a `reply` field. `docs/embedding.md` describes each.
 
@@ -59,6 +61,7 @@ Proof standards:
 - Drive `rtex serve` or the `rtex` command, as a host does. A passing `cargo test` is not a proof of user-visible behaviour.
 - Show the action and the result: the `sent` line and the events after it in `transcript.jsonl`.
 - For anything that changes what is typeset, also run the fidelity check in `features/fidelity.md`. A `ParagraphUpdate` with status `ok` says the engine answered, not that the glyphs are right.
+- `rtex serve` restores the last layout when it opens a build folder again (`restored: true`, `passes: 0`). That layout is not the result of a pass. Count only `restored: false` layouts as proof of a pass.
 - An edit that is routed `background` or `preamble` produces no `ParagraphUpdate`. That is a different feature (`features/background-layout.md`), not a pass of the live path.
 - A layout that ends `PassLimitReached` is not converged. Report it; do not treat it as success.
 
@@ -83,12 +86,12 @@ Lua has no compiler, so a local that a move or a rename left behind becomes a gl
 .claude/skills/verify-rtex/scripts/lua-identity.sh $RUN HEAD build/verify-run/$RUN/project fixtures/corpus/*
 ```
 
-`lua-identity.sh` exits 1 on any difference and writes `lua-identity.txt` to the evidence folder. It compares page lists and live display lists exactly, and the units file with the build folder's name masked, because that file holds absolute source paths. Also run `texlua tex/tests/run.lua`. A local that is reassigned (not just read) cannot be handed to another file by value: check for that before moving code between Lua files.
+`lua-identity.sh` exits 1 on any difference and writes `lua-identity.txt` to the evidence folder. It compares page lists and up to three live display lists per project (`rtex probe`'s short, medium and long paragraph) exactly, and the units file with the build folder's name masked, because that file holds absolute source paths. `live lists 0` in a line means no live output was compared for that project. Also run `texlua tex/tests/run.lua`. A local that is reassigned (not just read) cannot be handed to another file by value: check for that before moving code between Lua files.
 
 ## Helpers
 
 - `scripts/rtexctl.sh launch|doctor|cleanup RUN`: build, check and tear down one run.
-- `scripts/serve-edit.py RUN [--find TEXT] [--text TEXT]`: one live edit through `rtex serve`, with transcript and verdict.
+- `scripts/serve-edit.py RUN [--find TEXT] [--text TEXT] [--reopen] [--export FILE]`: one live edit through `rtex serve`, with transcript and verdict.
 - `scripts/lua-globals.sh FILE...`: the global names each Lua file touches.
 - `scripts/lua-identity.sh RUN BASE_REV PROJECT...`: output with the old and the new support files, compared byte for byte.
 

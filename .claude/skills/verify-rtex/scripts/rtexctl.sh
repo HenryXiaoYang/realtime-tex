@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # rtexctl.sh launch|doctor|cleanup RUN_ID — one isolated rtex verification run.
-# Scratch:  build/verify-run/RUN_ID   (binary link, generated project, session build dir)
+# Scratch:  build/verify-run/RUN_ID   (generated project, session build dir)
 # Evidence: build/verify-evidence/RUN_ID   (kept by cleanup)
 set -euo pipefail
 cmd=${1:?launch|doctor|cleanup}; run=${2:?run id}

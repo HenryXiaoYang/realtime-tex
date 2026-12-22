@@ -5,7 +5,7 @@ This directory is the maintained source for verifying the user-facing behaviour 
 | File | Feature |
 |---|---|
 | `live-edit.md` | a keystroke re-typesets one unit and returns its display list |
-| `background-layout.md` | a full pass delivers pages, placements and convergence |
+| `background-layout.md` | a full pass delivers pages, placements and convergence; reopening restores the last layout |
 | `export.md` | a PDF export equal to a clean LuaLaTeX build |
 | `fidelity.md` | live output and page lists equal the PDF (`rtex verify`) |
 | `doctor.md` | the installation check |
@@ -22,7 +22,7 @@ This directory is the maintained source for verifying the user-facing behaviour 
 - Run every command from the repository root, exactly as written.
 - `P=build/verify-run/$RUN/project` and `E=build/verify-evidence/$RUN` in the recipes.
 - Offsets in `edit` commands are bytes into the file as the session holds it, not characters.
-- A session needs its first settled `LayoutUpdate` before an edit can be live. Wait for it.
+- A session needs a `LayoutUpdate` before an edit can be live: the first pass's, or one restored from the last session on the same build folder. Wait for it.
 - Never drive a project folder this run did not create.
 
 ## Proof and skip reporting
