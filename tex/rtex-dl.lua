@@ -62,6 +62,7 @@ M.round_xn_over_d = F.round_xn_over_d
 M.tex_round = F.tex_round
 M.set_expansion_denominator = F.set_expansion_denominator
 
+local noad_id, sub_box_id = T.noad, T.sub_box
 -- The graphicx hook (cmd/Gin@setfile/after): files `images[index]` for the image in the box
 -- that \Gin@setfile just put at the end of the current list. The index is the image rule's own,
 -- which the IMAGE items carry; \lastsavedimageresourceindex is an object number, and belongs to
@@ -70,7 +71,8 @@ M.set_expansion_denominator = F.set_expansion_denominator
 local function image_index(n)
   while n do
     if n.id == rule_id and n.subtype == 2 then return n.index end
-    local index = (n.id == hlist_id or n.id == vlist_id) and image_index(n.head)
+    local box = n.id == noad_id and n.nucleus or n  -- in math the box is a noad's nucleus
+    local index = (box.id == hlist_id or box.id == vlist_id or box.id == sub_box_id) and image_index(box.head)
     if index then return index end
     n = n.next
   end

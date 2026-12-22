@@ -10,11 +10,11 @@ use rtex_core::texlive::TexLive;
 use rtex_dl::Item;
 use std::path::Path;
 
-/// Three images in one unit, the first used again after the second.
+/// Four images in one unit: the first is used again after the second, the last is in math.
 const DOC: &str = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n\
     \\begin{figure}\n\\centering\n\\includegraphics[width=3cm]{a}\n\
     \\includegraphics[width=2cm]{my b.png}\n\\includegraphics[width=3cm]{a}\n\
-    \\caption{Two plots.}\n\\end{figure}\n\nWords.\n\\end{document}\n";
+    $x=\\includegraphics[width=1cm]{c.png}$\n\\caption{Three plots.}\n\\end{figure}\n\nWords.\n\\end{document}\n";
 
 /// A one-page PDF of `w` x `h` bp.
 fn pdf(w: u32, h: u32) -> Vec<u8> {
@@ -136,12 +136,14 @@ fn a_live_compile_reads_an_overwritten_figure_file() {
     let project = root.join("project");
     std::fs::create_dir_all(&project).unwrap();
     let write = |name: &str, data: &[u8]| std::fs::write(project.join(name), data).unwrap();
-    let want = |a: f64, b: f64| {
-        [("a.pdf", a), ("my b.png", b), ("a.pdf", a)].map(|(f, r)| (f.to_string(), r))
+    let want_all = |a: f64, b: f64, c: f64| {
+        [("a.pdf", a), ("my b.png", b), ("a.pdf", a), ("c.png", c)].map(|(f, r)| (f.to_string(), r))
     };
+    let want = |a: f64, b: f64| want_all(a, b, 1.0);
     write("main.tex", DOC.as_bytes());
     write("a.pdf", &pdf(100, 50));
     write("my b.png", &png(100, 50, 0));
+    write("c.png", &png(100, 100, 0));
     let mut live = start(&tl, &root, &project, 1);
     assert_eq!(images(&live.compile()), want(0.5, 0.5));
 
@@ -167,6 +169,8 @@ fn a_live_compile_reads_an_overwritten_figure_file() {
     assert_eq!(images(&live.compile()), want(2.0, 3.0));
     write("a.pdf", &whole);
     assert_eq!(images(&live.compile()), want(10.0, 3.0));
+    write("c.png", &png(100, 200, 1));
+    assert_eq!(images(&live.compile()), want_all(10.0, 3.0, 2.0));
 
     let _ = live.srv.shutdown();
     let _ = fresh.srv.shutdown();
