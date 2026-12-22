@@ -60,7 +60,7 @@ pub(super) fn run_export(s: &Shared, job: u64, out: PathBuf) {
                     job_id: job,
                     path,
                     status,
-                    converged: o.aux_stable && errors == 0,
+                    converged: o.aux_stable && errors == 0 && o.bib_error.is_none(),
                     passes: o.passes,
                 })
                 .ok();

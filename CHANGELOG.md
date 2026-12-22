@@ -39,6 +39,9 @@
   kept in step after each line, and a page starts with the stacks the page before left. Colour
   records also carry their real command (`set`/`push`/`pop`/`current`) instead of none
   (HenryXiaoYang/realtime-tex-vsc-plugin#54, reported by WangMeng20152019).
+- A document that needs `biber` or `bibtex` on a machine without it showed no pages and could not
+  be exported. Its pages now show with the citations unresolved and a warning that names the
+  missing program, and an export writes them with `converged: false`.
 
 ## 0.0.11 (2026-12-09)
 

@@ -83,6 +83,8 @@ pub(super) enum Origin {
         passes: u32,
         aux_stable: bool,
         provisional: bool,
+        /// `PassOutcome::bib_error`, shown as a warning.
+        bib_error: Option<String>,
     },
     /// The layout the previous session saved, before this session's first pass. Its
     /// diagnostics are sent only when no file changed since (their lines would be off).
@@ -102,16 +104,24 @@ pub(super) fn deliver_layout(
     spans: Vec<SnapshotSpan>,
     rev: Revision,
 ) -> bool {
-    let (passes, aux_stable, provisional, restored, send_diagnostics) = match origin {
+    let (passes, aux_stable, provisional, bib_error, restored, send_diagnostics) = match origin {
         Origin::Pass {
             passes,
             aux_stable,
             provisional,
-        } => (passes, aux_stable, provisional, false, true),
-        Origin::Restored { send_diagnostics } => (0, true, false, true, send_diagnostics),
+            bib_error,
+        } => (passes, aux_stable, provisional, bib_error, false, true),
+        Origin::Restored { send_diagnostics } => (0, true, false, None, true, send_diagnostics),
     };
     withdraw_fast_failures(s, rev);
-    let (diagnostics, errors, compile) = pass_diagnostics(s, cap);
+    let (mut diagnostics, errors, compile) = pass_diagnostics(s, cap);
+    diagnostics.extend(bib_error.map(|message| Diagnostic {
+        severity: "warning".into(),
+        file: None,
+        line: None,
+        message,
+        context: None,
+    }));
     if compile == CompileStatus::Ok && !restored {
         // the state the live engine starts units from no longer comes from text that crashed it
         s.live.lock().on_clean_pass(rev);
