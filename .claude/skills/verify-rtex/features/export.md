@@ -40,5 +40,5 @@ Preconditions:
 
 - `rtex export` has no `--build` option: it builds in `$P/build/rtex`, inside the run's project. Do not export a project a session is running on.
 - `equal = true` with an empty list is the pass. A non-empty list names what differs, at most three entries of it; `pdf-compare` prints more.
-- Without `--check`, `rtex export` exits 0 also when the status is `Failed` or `converged` is false. Read the line. When `path` is `None`, a file already at `--out` is an old one.
+- `rtex export` exits 1 when `path` is `None` or `converged` is false (LaTeX errors included), with or without `--check`. When `path` is `None`, a file already at `--out` is an old one.
 - `quit` ends the process without waiting for a running export. Wait for `PdfExported` first, as `serve-edit.py` does.

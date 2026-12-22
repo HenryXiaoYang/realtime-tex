@@ -43,10 +43,14 @@ pub const INPUT_PATH_HOOK: &str = concat!(
 /// `<prefix>/share/rtex/tex`, or a `tex/` beside or above the executable), then the source tree
 /// this crate was built from.
 pub fn find_rtex_texdir() -> Result<PathBuf> {
-    if let Ok(p) = std::env::var("RTEX_TEXDIR") {
-        return Ok(PathBuf::from(p));
-    }
     let is_texdir = |d: &Path| d.join("rtex-dl.lua").is_file();
+    if let Some(p) = std::env::var_os("RTEX_TEXDIR").map(PathBuf::from) {
+        if !is_texdir(&p) {
+            bail!("no rtex-dl.lua in RTEX_TEXDIR={}", p.display());
+        }
+        // absolute: LuaLaTeX runs in another directory
+        return Ok(crate::paths::canonical(&p)?);
+    }
     if let Some(dir) = std::env::current_exe()
         .ok()
         .and_then(|e| crate::paths::canonical(&e).ok())
