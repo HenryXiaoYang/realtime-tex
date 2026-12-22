@@ -1,23 +1,29 @@
 #!/usr/bin/env python3
-"""serve-edit.py RUN_ID [--find TEXT] [--text TEXT] — drive `rtex serve` the way an editor does.
+"""serve-edit.py RUN_ID [--find TEXT] [--text TEXT] [--reopen] [--export FILE] — drive `rtex serve` the way an editor does.
 
 Opens a session on the run's project, waits for the first settled layout, inserts --text after
 the first occurrence of --find in main.tex, then waits for the live ParagraphUpdate, requests a layout and waits
 for it. Writes transcript.jsonl (every event, display lists reduced to counts) and
-live-edit.json (the verdict) to build/verify-evidence/RUN_ID/. Exit 0 only when both arrived."""
-import argparse, json, os, queue, subprocess, sys, threading, time
+live-edit.json (the verdict) to build/verify-evidence/RUN_ID/. Exit 0 only when both arrived.
+Each call starts from an empty session folder. --reopen keeps the last call's and edits on the layout restored
+from it. --export writes the edited buffer to a PDF before the session ends."""
+import argparse, json, os, queue, shutil, subprocess, sys, threading, time
 
 ap = argparse.ArgumentParser()
 ap.add_argument("run")
 ap.add_argument("--find", default="\n\n")
 ap.add_argument("--text", default=" verified")
+ap.add_argument("--reopen", action="store_true")
+ap.add_argument("--export", metavar="FILE")
 a = ap.parse_args()
 root = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip()
 scratch, evidence = f"{root}/build/verify-run/{a.run}", f"{root}/build/verify-evidence/{a.run}"
 project = f"{scratch}/project"
-src = open(f"{project}/main.tex").read()
+src = open(f"{project}/main.tex", "rb").read()  # edit offsets are bytes
+find = a.find.encode()
 # the default lands at the start of a paragraph in the middle of the book
-at = src.index(a.find, len(src) // 2 if a.find == "\n\n" else 0) + len(a.find)
+at = src.index(find, len(src) // 2 if a.find == "\n\n" else 0) + len(find)
+if not a.reopen: shutil.rmtree(f"{scratch}/session", ignore_errors=True)
 
 p = subprocess.Popen([f"{root}/target/release/rtex", "serve", "--project", project, "--build", f"{scratch}/session"],
                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(f"{evidence}/serve.stderr.txt", "w"), text=True, bufsize=1)
@@ -58,25 +64,32 @@ def send(o):
     p.stdin.write(json.dumps(o) + "\n"); p.stdin.flush()
 
 # a layout with compile errors stays "Converging" and no pass follows it
-settled = lambda m: m.get("event") == "LayoutUpdate" and (
+settled = lambda m: m.get("event") == "LayoutUpdate" and not m["restored"] and (
     m["convergence"]["state"] in ("Converged", "PassLimitReached") or m["compile"]["state"] != "Ok")
-first = wait(settled, "the first layout")
+first = wait((lambda m: m.get("event") == "LayoutUpdate") if a.reopen else settled, "the first layout")
+if a.reopen and not first["restored"]: fail("no layout was restored")
 send({"cmd": "edit", "path": "main.tex", "start": at, "end": at, "text": a.text})
 reply = wait(lambda m: m.get("reply") == "edit", "the edit reply")
-verdict = {"edit_at_byte": at, "inserted": a.text, "first_layout": {k: first[k] for k in ("pages_total", "passes", "wall_ms")}, "routed": reply["result"]["routed"], "reasons": reply["result"]["reasons"]}
+verdict = {"edit_at_byte": at, "inserted": a.text, "first_layout": {k: first[k] for k in ("pages_total", "passes", "restored", "wall_ms")}, "routed": reply["result"]["routed"], "reasons": reply["result"]["reasons"]}
 if reply["result"]["routed"] == "fast":
-    par = wait(lambda m: m.get("event") == "ParagraphUpdate", "the ParagraphUpdate", 30)
+    par = wait(lambda m: m.get("event") in ("ParagraphUpdate", "BackgroundScheduled"), "the ParagraphUpdate", 30)
+    if par["event"] != "ParagraphUpdate": fail(f"the engine handed the edit to the background: {par['reasons']}")
     verdict["paragraph"] = {"status": par["status"], "lines": par["dl"]["lines"], "glyphs": par["dl"]["glyphs"], "engine_ms": par["timing"]["total_us"] / 1e3,
                             "pagination_stale": par["pagination_stale"]}
-# a pass follows on its own only when the edit left pagination stale: ask for one
+# a plain edit that keeps the row count gets no pass of its own: ask for one
 send({"cmd": "request_layout"})
-lay = wait(settled, "the layout after the edit")
+lay = wait(lambda m: settled(m) and m["versions"]["source_revision"] >= reply["result"]["source_revision"], "the layout after the edit")
 verdict["layout_after"] = {"compile": lay["compile"]["state"], "state": lay["convergence"]["state"], "pages_changed": [pg["page"] for pg in lay["pages_changed"]], "wall_ms": lay["wall_ms"]}
+if a.export:
+    send({"cmd": "export_pdf", "out": os.path.abspath(a.export)})
+    ex = wait(lambda m: m.get("event") == "PdfExported", "PdfExported")
+    verdict["export"] = {**{k: ex[k] for k in ("path", "status", "converged", "passes")}, "disk_unchanged": open(f"{project}/main.tex", "rb").read() == src}
 send({"cmd": "quit"})
 p.wait(timeout=30)
 os.remove(f"{scratch}/serve.pid")
 par = verdict.get("paragraph", {})
 verdict["ok"] = par.get("status") == "ok" and par.get("glyphs", 0) > 0 and lay["compile"]["state"] == "Ok" and len(lay["pages_changed"]) >= 1
+if a.export: verdict["ok"] = verdict["ok"] and bool(ex["path"]) and ex["status"]["state"] == "Ok" and ex["converged"] and verdict["export"]["disk_unchanged"]
 json.dump(verdict, open(f"{evidence}/live-edit.json", "w"), indent=1)
 print(json.dumps(verdict))
 sys.exit(0 if verdict["ok"] else 1)

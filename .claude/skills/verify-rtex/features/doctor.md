@@ -17,12 +17,16 @@
 Preconditions:
 
 - `target/release/rtex` exists (`rtexctl.sh launch $RUN`).
+- `RTEX_TEXDIR` is unset.
 
 - **Healthy.** Run `target/release/rtex doctor > $E/doctor.txt 2>&1; echo "exit $?" >> $E/doctor.txt; cat $E/doctor.txt`. Three lines: `rtex <version>`, `support files: <this checkout>/tex`, `lualatex: <path> (This is LuaHBTeX, …)`. Exit code 0.
-- **No LuaLaTeX.** Run `env PATH=/usr/bin:/bin RTEX_TEXLIVE_BIN= target/release/rtex doctor; echo "exit $?"`. Exit code 2 and a message that LuaLaTeX was not found.
+- **No LuaLaTeX.** Run `env -u RTEX_TEXLIVE_BIN PATH=/usr/bin:/bin target/release/rtex doctor; echo "exit $?"`. Exit code 2 and `lualatex: missing (lualatex not found on PATH …)`.
+- **No support files.** On Linux as root (else `unshare -rm`), run `unshare -m sh -c 'mount -t tmpfs none tex && target/release/rtex doctor; echo "exit $?"'`. It hides `tex/` for that one process only. Exit code 1 and `support files: missing (…)`.
 - **Proof.** `$E/doctor.txt`.
 
 ## Gotchas
 
-- A binary built from this checkout finds `tex/` through its build path, so `doctor-missing-support` cannot be reproduced without moving the binary to a folder that has no `tex/` beside it and unsetting `RTEX_TEXDIR`.
+- A binary built from this checkout finds `tex/` through its build path wherever the binary is, as long as the checkout exists. Moving the binary does not reproduce `doctor-missing-support`; hiding `tex/` does.
+- `RTEX_TEXDIR` is not checked. With `RTEX_TEXDIR=/nonexistent`, doctor prints `support files: /nonexistent` and exits 0. Read the path, not only the exit code.
+- When `RTEX_TEXLIVE_BIN` is set, even to an empty value, only that folder is searched and `PATH` is ignored.
 - The no-LuaLaTeX step assumes no `lualatex` in `/usr/bin` or `/bin`.
