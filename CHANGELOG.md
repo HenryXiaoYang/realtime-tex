@@ -23,6 +23,13 @@
 
 ### Fixed
 
+- A figure whose file was overwritten while the document is open went back to its old size and
+  picture at the next live edit in its paragraph, also after a full compile, until the live
+  engine restarted. Live compiles now read an overwritten file again (found with
+  HenryXiaoYang/realtime-tex-vsc-plugin#55). The live engine also no longer keeps the last
+  figure open, which on Windows blocked deleting or replacing the file.
+- An image used again after another one took over that one's entry in `images_info`: with
+  `a`, `b`, `a` on a page the preview drew `a` in the place of `b`.
 - `rtex export` exits 1 when it writes no PDF or the document has LaTeX errors or does not
   converge; without `--check` it always exited 0. It still writes the PDF when there is one.
 - A wrong `RTEX_TEXDIR` (no `rtex-dl.lua` in it) is an error: `rtex doctor` reports it and

@@ -72,19 +72,30 @@
 %
 % 3. graphics: the two file-existence probes per \includegraphics (\IfFileExists in
 %    \Gin@getbase, \openin in \Gread@pdftex) are remembered for files that were found; the
-%    image resource itself is already cached by luatex.def. Log-only messages are dropped.
+%    image resource itself is already cached by luatex.def. A file overwritten since then is
+%    read again, from a copy (graphic_file in rtex-serve.lua), and its image stands in for the
+%    file's own where \Ginclude@pdftex looks it up. Log-only messages are dropped.
 \IfPackageLoadedTF{graphics}{%
   \let\Gin@log\@gobble
   \ifcsname Gread@@pdftex\endcsname
     \let\rtex@Gread@pdftex\Gread@pdftex
     \def\Gread@pdftex#1{%
-      \ifcsname rtex@seen@#1\endcsname
-        \Gread@@pdftex{#1}%
-      \else
-        \rtex@Gread@pdftex{#1}%
-        \ifcsname #1 image\Gin@attr@hash\endcsname
-          \global\expandafter\let\csname rtex@seen@#1\endcsname\@empty
+      \edef\rtex@copy{\directlua{tex.write(rtex_serve.graphic_file("\luaescapestring{#1}"))}}%
+      \ifx\rtex@copy\@empty
+        \ifcsname rtex@seen@#1\endcsname
+          \Gread@@pdftex{#1}%
+        \else
+          \rtex@Gread@pdftex{#1}%
+          % luatex.def leaves its probe open, and Windows lets nobody replace an open file
+          \closein\@inputcheck
+          \ifcsname #1 image\Gin@attr@hash\endcsname
+            \global\expandafter\let\csname rtex@seen@#1\endcsname\@empty
+          \fi
         \fi
+      \else
+        \expandafter\Gread@@pdftex\expandafter{\rtex@copy}%
+        \expandafter\let\csname #1 image\Gin@attr@hash\expandafter\endcsname
+          \csname\rtex@copy\space image\Gin@attr@hash\endcsname
       \fi}%
   \fi
   \def\rtex@Gin@getbase@expected#1{%

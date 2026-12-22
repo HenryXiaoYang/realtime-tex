@@ -285,32 +285,52 @@ function S.float_contents()
   if head then node.write(head) end
 end
 
--- graphicx hook (driver): image resource index -> file
+-- graphicx hook (driver): image rule index -> file
 S.images = {}
--- The graphicx hook passes \lastsavedimageresourceindex, which is the image's PDF object
--- number, while IMAGE display-list items carry the image rule's index (LuaTeX's image index,
--- counted over all images, cached pictures included). An \useimageresource in a scratch box
--- gives the rule, and so the index; it creates no image and ships nothing.
-function S.image_rule_index(objnum)
-  S._rule_index = nil
-  tex.runtoks(function()
-    tex.sprint("\\begingroup\\setbox0\\hbox{\\useimageresource " .. objnum ..
-               "}\\directlua{rtex_serve._rule_index = rtex_serve.box_image_index(0)}\\endgroup")
-  end)
-  return S._rule_index or objnum
-end
-function S.box_image_index(b)
-  local box = tex.box[b]
-  if not box then return nil end
-  for n in node.traverse_id(node.id("rule"), box.head) do
-    if n.subtype == 2 and n.index then return n.index end
-  end
-  return nil
-end
-function S.image(index, file, page, pages)
-  index = S.image_rule_index(index)
-  S.images[tostring(index)] = { index = index, file = file, page = tonumber(page) or 1, pages = pages }
+function S.image(...)
+  dl.note_image(S.images, ...)
   S.images_used = true
+end
+
+-- The file \includegraphics reads (rtex-serve-patches.tex, 3): "" for `name` itself, or a copy
+-- once the file was overwritten. LuaTeX keeps an image it has read, and stops with a fatal error
+-- when a PDF it read has changed, so new contents need a new name. A file that is gone or only
+-- half written leaves the last good one in use.
+-- shortcut: lfs has times in whole seconds, so a file overwritten with one of the same size in
+-- the second it was read is missed until it changes again.
+local graphics, ncopies = {}, 0
+local END_MARK = { pdf = "%%EOF", png = "IEND", jpg = "\xFF\xD9", jpeg = "\xFF\xD9" }
+local function file_stamp(path)
+  local a = lfs.attributes(path)
+  return a and a.modification .. ":" .. a.size
+end
+local function read_whole(path)
+  local f = io.open(path, "rb")
+  local data = f and f:read("a")
+  if f then f:close() end
+  local mark = END_MARK[(match(path, "%.(%w+)$") or ""):lower()]
+  if data and data ~= "" and (not mark or find(data, mark, 1, true)) then return data end
+end
+function S.graphic_file(name)
+  local g = graphics[name]
+  if not g then
+    local path = kpse.find_file(name, "tex") or name
+    graphics[name] = { path = path, stamp = file_stamp(path), copy = "" }
+    return ""
+  end
+  local stamp = file_stamp(g.path)
+  if not stamp or stamp == g.stamp then return g.copy end
+  local data = read_whole(g.path)
+  if not data then return g.copy end
+  ncopies = ncopies + 1
+  local copy = format("%s/rtex-img%d%s", status.output_directory, ncopies, match(g.path, "%.%w+$") or "")
+  local f = io.open(copy, "wb")
+  if not f then return g.copy end
+  f:write(data)
+  f:close()
+  if g.copy ~= "" then os.remove(g.copy) end
+  g.stamp, g.copy = stamp, copy
+  return copy
 end
 
 -- \marginpar in a unit (hook in rtex-serve-patches.tex): LaTeX refuses it inside the unit box,

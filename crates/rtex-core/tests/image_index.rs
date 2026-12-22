@@ -18,6 +18,7 @@ const DOC: &str = r#"\documentclass{article}
 \directlua{node.write(img.node(img.scan(img.new{filename = "b.png"})))}%
 \includegraphics[width=2cm]{a.png}
 \includegraphics[width=2cm]{c.png}
+$x=\includegraphics[width=2cm]{d.png}$
 \end{document}
 "#;
 
@@ -35,7 +36,7 @@ fn image_items_are_keyed_by_their_rule_index() {
     let project = root.join("project");
     std::fs::create_dir_all(&project).unwrap();
     std::fs::write(project.join("main.tex"), DOC).unwrap();
-    for name in ["a.png", "b.png", "c.png"] {
+    for name in ["a.png", "b.png", "c.png", "d.png"] {
         std::fs::write(project.join(name), PNG_1X1).unwrap();
     }
     let cap =
@@ -55,10 +56,10 @@ fn image_items_are_keyed_by_their_rule_index() {
             }
         }
     }
-    // the image made outside graphicx has no entry; the two graphics resolve to their files
+    // the image made outside graphicx has no entry; the graphics resolve to their files, the one in math too
     assert_eq!(
         files,
-        ["a.png", "c.png"],
+        ["a.png", "c.png", "d.png"],
         "images_info keys {:?}",
         dl.images.keys().collect::<Vec<_>>()
     );

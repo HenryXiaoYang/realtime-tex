@@ -114,7 +114,7 @@ character code. The host must be able to draw them.
 
 The live engine skips work that cannot be seen inside a paragraph. It does not record
 running-head marks, it caches the math font setup per size, and it remembers which image
-files exist. Each shortcut checks that the LaTeX macro it replaces still has the definition it
+files exist (one that was overwritten is read again). Each shortcut checks that the LaTeX macro it replaces still has the definition it
 was written for, and is skipped otherwise. CI compares every kind of unit against a full run
 that does not use these shortcuts ([correctness.md](correctness.md)).
 
