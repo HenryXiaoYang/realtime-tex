@@ -14,14 +14,21 @@ fn heading_name(source: &str) -> Option<&str> {
 }
 
 enum EnvCommand<'a> {
-    Begin(usize, &'a str),
+    /// Offset in the line, name, group depth.
+    Begin(usize, &'a str, usize),
     End(&'a str),
+    /// The group around the innermost open environment closed.
+    Drop,
 }
+
+/// An open environment: its name, whether it is an inline picture, and the group depth at its
+/// `\begin`.
+type EnvEntry<'a> = (&'a str, bool, usize);
 
 /// Scan a logical line until the next outer heading or the physical line ending.
 fn scan_line<'a>(
     line: &'a str,
-    env_stack: &[(&str, bool)],
+    env_stack: &[EnvEntry],
     mut depth: usize,
 ) -> (usize, usize, Vec<EnvCommand<'a>>) {
     let mut commands = Vec::new();
@@ -29,11 +36,15 @@ fn scan_line<'a>(
         return (line.len(), depth, commands);
     }
     let trimmed_start = line.len() - line.trim_start().len();
-    let mut envs: Vec<&str> = env_stack.iter().map(|&(name, _)| name).collect();
+    // (name, group depth at the \begin, commands before it when it is on this line)
+    let mut envs: Vec<(&str, usize, Option<usize>)> = env_stack
+        .iter()
+        .map(|&(name, _, d)| (name, d, None))
+        .collect();
     let mut cursor = 0;
     while cursor < line.len() {
         let rest = &line[cursor..];
-        if let Some(env) = envs.last().filter(|env| is_verbatim_env(env)) {
+        if let Some((env, ..)) = envs.last().filter(|(env, ..)| is_verbatim_env(env)) {
             let end = format!("\\end{{{env}}}");
             let Some(pos) = rest.find(&end) else { break };
             let name_start = cursor + pos + "\\end{".len();
@@ -46,7 +57,18 @@ fn scan_line<'a>(
         match ch {
             '%' => break,
             '{' => depth += 1,
-            '}' => depth = depth.saturating_sub(1),
+            '}' => {
+                depth = depth.saturating_sub(1);
+                // TeX groups nest: an environment still open when its group closes was only
+                // stored (`\addtocontents{toc}{\protect\begin{adjustwidth}…}`), not begun here
+                while let Some(&(_, _, on_line)) = envs.last().filter(|env| env.1 > depth) {
+                    envs.pop();
+                    match on_line {
+                        Some(before) => commands.truncate(before),
+                        None => commands.push(EnvCommand::Drop),
+                    }
+                }
+            }
             '\\' => {
                 let word_len = rest[1..]
                     .bytes()
@@ -72,11 +94,11 @@ fn scan_line<'a>(
                         tail.strip_prefix('{').and_then(|arg| arg.split_once('}'))
                     {
                         if word == "begin" {
-                            commands.push(EnvCommand::Begin(cursor, name));
-                            envs.push(name);
+                            envs.push((name, depth, Some(commands.len())));
+                            commands.push(EnvCommand::Begin(cursor, name, depth));
                         } else {
                             commands.push(EnvCommand::End(name));
-                            if let Some(i) = envs.iter().rposition(|e| *e == name) {
+                            if let Some(i) = envs.iter().rposition(|e| e.0 == name) {
                                 envs.truncate(i);
                             }
                         }
@@ -189,7 +211,7 @@ pub(super) fn segment_body(
         }
     };
     let mut cur_start: Option<usize> = None;
-    let mut env_stack = Vec::new(); // (environment name, inline picture)
+    let mut env_stack: Vec<EnvEntry> = Vec::new();
     let mut open_envs = Vec::new(); // the same environments: where they begin
     let mut stray_end = false;
     let mut cur_kind = SpanKind::Body;
@@ -226,8 +248,8 @@ pub(super) fn segment_body(
         let stripped = strip_comment(trimmed);
         let begins = || {
             commands.iter().filter_map(|command| match *command {
-                EnvCommand::Begin(pos, name) => Some((pos, name)),
-                EnvCommand::End(_) => None,
+                EnvCommand::Begin(pos, name, _) => Some((pos, name)),
+                EnvCommand::End(_) | EnvCommand::Drop => None,
             })
         };
         let has_begin = begins().next().is_some();
@@ -300,20 +322,21 @@ pub(super) fn segment_body(
         }
         for command in commands {
             match command {
-                EnvCommand::Begin(pos, name) => {
+                EnvCommand::Begin(pos, name, depth) => {
                     let begin = body_start + start + pos;
                     if unclosed.contains(&begin) {
                         continue;
                     }
-                    env_stack.push((name, inline_picture && PICTURE_ENVS.contains(&name)));
+                    let inline = inline_picture && PICTURE_ENVS.contains(&name);
+                    env_stack.push((name, inline, depth));
                     open_envs.push(OpenEnv {
                         begin,
                         span: body_start + cur_start.unwrap_or(start),
                     });
                 }
                 EnvCommand::End(name) => {
-                    if let Some(idx) = env_stack.iter().rposition(|&(env, _)| env == name) {
-                        let (_, inline) = env_stack[idx];
+                    if let Some(idx) = env_stack.iter().rposition(|env| env.0 == name) {
+                        let (_, inline, _) = env_stack[idx];
                         env_stack.truncate(idx);
                         open_envs.truncate(idx);
                         if env_stack.is_empty() && is_block(name) && !inline {
@@ -322,6 +345,10 @@ pub(super) fn segment_body(
                     } else {
                         stray_end = true;
                     }
+                }
+                EnvCommand::Drop => {
+                    env_stack.pop();
+                    open_envs.pop();
                 }
             }
         }
