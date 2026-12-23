@@ -64,7 +64,8 @@ and on Windows either slash direction is accepted. If you have the whole buffer 
 diff (an unsaved file, a file switched in from disk), use `set_document(path, text)`. It
 applies only the bytes that differ, so sending the buffer when a file opens keeps the units'
 ids, the layout's contexts and the running engine. A text the session already holds changes
-nothing (`routed` is `"background"`, with the reason `unchanged`).
+nothing (`routed` is `"background"`, with the reason `unchanged`), and neither does an edit
+that only adds or removes blank lines where one stays: no event follows, the pages are right.
 `apply_edit` and `set_document` return immediately; results arrive as events.
 
 Other calls:

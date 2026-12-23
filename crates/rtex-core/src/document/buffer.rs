@@ -72,6 +72,31 @@ impl FileBuf {
         self.span(id).map(|s| &self.text[s.range.clone()])
     }
 
+    /// The edit adds or removes blank lines between two spans that keep at least one: any number
+    /// of them is one `\par` to TeX. Asked before `apply`.
+    pub(crate) fn only_blank_lines(&self, edit: &Edit) -> bool {
+        let next = self
+            .spans
+            .partition_point(|sp| sp.range.end <= edit.start_byte);
+        let from = next.checked_sub(1).map_or(0, |i| self.spans[i].range.end);
+        let to = self
+            .spans
+            .get(next)
+            .map_or(self.text.len(), |sp| sp.range.start);
+        // the characters TeX skips on a blank line, which are fewer than Unicode's white space
+        let blank = |parts: &[&str]| {
+            let mut chars = parts.iter().flat_map(|p| p.chars());
+            chars.clone().any(|c| c == '\n') && chars.all(|c| matches!(c, ' ' | '\t' | '\r' | '\n'))
+        };
+        edit.end_byte <= to
+            && blank(&[&self.text[from..to]])
+            && blank(&[
+                &self.text[from..edit.start_byte],
+                &edit.text,
+                &self.text[edit.end_byte..to],
+            ])
+    }
+
     /// Apply a byte-range replacement, re-segment, and keep ids stable where the content did not
     /// change (before the edit by position, after it by content hash); the edited unit keeps its
     /// id when the edit maps one old unit to one new unit.
