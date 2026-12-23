@@ -401,6 +401,8 @@ pub fn capture_command(
         .to_string();
     // a run that ends in the preamble (\stop) writes no capture: never collect the last one's
     let _ = std::fs::remove_file(out_dir.join(format!("{jobname}.rtex.json")));
+    // nor its PDF: a run that stops before its first page writes none
+    let _ = std::fs::remove_file(out_dir.join(format!("{jobname}.pdf")));
     // nor a page of the pass that ran here before, should this run fail to write one
     let page_prefix = format!("{jobname}.rtex-page");
     for e in std::fs::read_dir(&out_dir)?.flatten() {
