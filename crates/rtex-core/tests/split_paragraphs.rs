@@ -63,10 +63,10 @@ fn a_float_inside_a_paragraph_is_not_live() {
 fn a_paragraph_that_leaves_its_file_is_not_live() {
     let main = "\\documentclass{article}\n\\begin{document}\n\\input{a} and more of it.\n\n\
         \\input{b.1}\n\nA paragraph.\n\n\\input{c} % the file\n\\input{d}\n\\clearpage\n\n\
-        \\input{e}\n\\section{A heading}\n\\end{document}\n";
+        \\input{e}\n\\section{A heading}\n\n\\input{f}\n\\end{document}\n";
     let text = |f: &str| format!("First of {f}.\n\nLast of {f}.\n");
-    let texts = ["a", "b", "c", "d", "e"].map(text);
-    let names = ["a.tex", "b.1.tex", "c.tex", "d.tex", "e.tex"];
+    let texts = ["a", "b", "c", "d", "e", "f"].map(text);
+    let names = ["a.tex", "b.1.tex", "c.tex", "d.tex", "e.tex", "f.tex"];
     let mut files = vec![("main.tex", main)];
     files.extend(names.into_iter().zip(texts.iter().map(String::as_str)));
     let Some(units) = common::units("leaves-file", &files, &[]) else {

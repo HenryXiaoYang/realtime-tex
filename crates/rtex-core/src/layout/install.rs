@@ -62,10 +62,8 @@ fn goes_on_in(file: &str, to: &SnapshotSpan) -> bool {
     }
     let inputs = find_inputs(&to.text);
     let this = |t: &str| t == file || file.strip_suffix(".tex") == Some(t);
-    let Some((input, ..)) = inputs.iter().rfind(|(_, t, _)| this(t)) else {
-        return true;
-    };
-    let rest = to.text[input.end..]
+    let input = inputs.iter().rfind(|(_, t, _)| this(t));
+    let rest = to.text[input.map_or(0, |(i, ..)| i.end)..]
         .lines()
         .map(|l| strip_comment(l).trim())
         .find(|l| !l.is_empty());
