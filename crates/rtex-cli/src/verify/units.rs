@@ -68,6 +68,9 @@ pub(super) fn check_units(
         if !shape_ok {
             reasons.push(rtex_core::eligibility::Reason::KindMismatch);
         }
+        if store.splits_paragraph(span_id) {
+            reasons.push(rtex_core::eligibility::Reason::SplitParagraph);
+        }
         if c.placements.is_empty() {
             continue; // never shipped; nothing to compare
         }

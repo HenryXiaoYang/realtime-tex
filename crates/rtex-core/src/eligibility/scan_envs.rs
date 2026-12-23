@@ -80,6 +80,13 @@ impl<'a> Scan<'a> {
             {
                 self.push(Reason::FloatInEnvironment);
             }
+            if FLOAT_ENVS.contains(&env.as_str())
+                && self.env_depth == 0
+                && !matches!(self.shape, UnitShape::Env(_))
+                && content_start(text) < begin_pos
+            {
+                self.push(Reason::SplitParagraph);
+            }
             if PICTURE_ENVS.contains(&env.as_str()) {
                 // a unit of its own (block), but its drawing commands are not
                 // allow-listed: probe mode compiles and compares it, or takes it from

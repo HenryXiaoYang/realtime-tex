@@ -199,6 +199,11 @@ fn environments() {
         reasons("Intro:\n\\begin{itemize}\\item a\\end{itemize}\nmore text")
             .contains(&Reason::TextAfterEnvironment)
     );
+    // a float taken out of a paragraph; one that starts the unit, or in a list, is not
+    let split = |src| reasons(src).contains(&Reason::SplitParagraph);
+    assert!(split("Text\n\\begin{figure}\\caption{x}\\end{figure}"));
+    assert!(split("\\paragraph{A} Text \\begin{table}x\\end{table}"));
+    assert!(!split("\\vspace{1ex}\\begin{figure}x\\end{figure}"));
     // blank lines inside a block environment are fine
     assert!(ok("\\begin{quote}\nfirst\n\nsecond\n\\end{quote}"));
     let mut p = pol();

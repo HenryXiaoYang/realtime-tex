@@ -41,7 +41,8 @@ once it compiles without an error.
 |---|---|
 | The preamble (packages, settings, macro definitions) | The live engine restarts with the new preamble (about 1–2 s). |
 | `\tableofcontents`, `\listoffigures`, `\printbibliography`, `\printindex` | Generated from the auxiliary files. |
-| `wrapfigure`, multicolumn text, a figure or table inside another environment (a `proof`, a list), a paragraph that continues after a float in the same TeX paragraph | Placed by the page builder, not by the paragraph. |
+| `wrapfigure`, multicolumn text, a figure or table inside another environment (a `proof`, a list) | Placed by the page builder, not by the paragraph. |
+| A paragraph with a float in it (no blank line before `\begin{figure}`), the text after the float included | The float leaves the paragraph and the text on both sides of it is one paragraph. With a blank line before and after the float, all three are live. |
 | Setup lines on their own between paragraphs (`\newcommand`, `\setlength`, `\definecolor`, `\lstset`, …) | rtex loads them with the preamble, so macros defined there work live everywhere. Editing them is like editing the preamble: the live engine restarts. |
 | `\setlength` or `\renewcommand` at the top level of a paragraph, next to its text | It changes how everything after it is typeset. Inside a group or an environment, it is fine. |
 | A run-in heading rtex does not know by name (amsart's `\subsection`, one made run-in with titlesec) | Its title is set in the paragraph after it. rtex keeps the heading and that paragraph (or list) in one unit for `\paragraph`, `\subparagraph` and IEEEtran's `\subsubsection` only. |
