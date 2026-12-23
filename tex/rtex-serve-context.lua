@@ -158,6 +158,12 @@ local function install_context(id, ctx)
   extra[#extra + 1] = ctx.noskipsec and "\\@noskipsectrue " or "\\@noskipsecfalse "
   local ep = ctx.everypar or ""
   if ep ~= "" then extra[#extra + 1] = "\\everypar{" .. ep .. "}" end
+  -- lines of different widths (text beside a wrapfig figure); Lua cannot set \parshape
+  if kind == "par" and ctx.parshape and #ctx.parshape > 0 then
+    local lines = {}
+    for i, l in ipairs(ctx.parshape) do lines[i] = format("%dsp %dsp", l[1], l[2]) end
+    extra[#extra + 1] = format("\\parshape %d %s ", #lines, table.concat(lines, " "))
+  end
   ctx.float = kind == "env" and name and FLOAT_ENVS[name] or nil
   if ctx.float then
     -- the float environment runs as in the document (the class's begin code, \@xfloat as

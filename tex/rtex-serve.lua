@@ -86,7 +86,6 @@ local function apply_body(cur)
   for i = 1, #a, 2 do tex_set(a[i], a[i + 1]) end
   a = ctx.a_glues
   for i = 1, #a do local g = a[i]; setglue(g[1], g[2], g[3], g[4], g[5], g[6]) end
-  if ctx.parshape and #ctx.parshape > 0 then tex.parshape = ctx.parshape end
   cur.t_applied = gettime()
 end
 function S.apply()

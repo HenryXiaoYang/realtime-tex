@@ -56,7 +56,9 @@ pub fn check_engine_unit(
         }
         // inserts (footnotes), marks (running heads) and adjust material are placed by the page
         // builder and refreshed by the next layout; direction changes are not supported.
-        if k == "dir" {
+        // `parshape`: a paragraph after the unit's first, or in an environment, is set beside a
+        // wrapfig figure; only the first one's shape is replayed.
+        if k == "dir" || k == "parshape" {
             reasons.push(Reason::EngineFlag(format!("{k}={v}")));
         }
     }

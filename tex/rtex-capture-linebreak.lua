@@ -33,7 +33,9 @@ function C.pre_linebreak(head, groupcode)
   local p = { seq = seq, groupcode = groupcode, nest = nest, end_line = tex.inputlineno, file = status.filename }
   if nest > 1 and tex.nest[1].mode == MMODE then p.display = true end
   p.ints, p.dims, p.glues = params()
-  p.parshape = tex.parshape
+  -- the lines beside a wrapfig figure, which redefines \parshape while it wraps. A shape that the
+  -- paragraph's own source sets (\lettrine, \parshape) is not its context.
+  p.parshape = token.create("parshape").cmdname:find("call") and tex.parshape or nil
   p.everypar = tex.gettoks("everypar")
   p.flags = scan_flags(head)
   -- pair with the most recent para/begin at the same nesting level

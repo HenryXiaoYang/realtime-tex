@@ -78,6 +78,8 @@
   - `\cite` lost the link color of `hyperref` in a live edit;
   - a citation label with a tie (`Smith et~al.`, as `natbib` styles write it) lost its space, or
     gave a TeX error, in a live edit;
+  - text beside a `wrapfigure` was drawn as wide as the page, and the paragraph right after the
+    figure lost the figure. That one, and lists beside the figure, now wait for the full compile;
   - an edit in the abstract of an `amsart` document, whose text `\maketitle` sets, left it empty
     until the full compile was done.
 - An edit answered `fast` could get no live result and no full compile: when the live engine did not
