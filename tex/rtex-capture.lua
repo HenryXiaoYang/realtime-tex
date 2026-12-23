@@ -309,10 +309,10 @@ local function unit_open(kind, name, set_attr)
   if set_attr then tex.setattribute("global", C.attr_unit, C.uid) end
   return u
 end
-local function unit_close()
+local function unit_close(line)
   local u = C.cur
   if not u then return end
-  u.end_line = tex.inputlineno
+  u.end_line = line or tex.inputlineno
   -- an \input file's last paragraph goes on after it
   if status.filename ~= u.file then u.end_file = status.filename end
   -- counters the unit advanced (values at its end that differ from its start): the session
@@ -349,6 +349,13 @@ function C.parbegin()
   local nest = tex.nest.ptr
   local ep = tex.gettoks("everypar")
   local cur = C.cur
+  -- a blank line in unclosed inline math ends the paragraph with TeX's own \par, without its
+  -- hooks: the unit still open is that paragraph's
+  local last = nest == 1 and C.env_depth == 0 and not C.in_output and cur
+    and (cur.kind == "par" or cur.runin) and C.paras[cur.seqs[#cur.seqs]]
+  if last and last.nest == 1 then
+    unit_close(last.end_line); cur = nil
+  end
   note_runin(cur)
   -- a top-level paragraph starting inside a group: font and color from outside the group
   local outer = (nest == 1 and C.outer and tex.currentgrouplevel > C.outer.level) and C.outer or nil
