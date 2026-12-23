@@ -1,10 +1,11 @@
-//! What a unit hands to the page builder (footnote text) is not one of its rows, and
+//! What a unit hands to the page builder (footnote text, a float) is not one of its rows, and
 //! every other line is: the rows of environments and displays are those the live engine
 //! typesets. Skipped without lualatex.
 
 mod common;
 
 use common::Unit;
+use rtex_core::eligibility::Reason;
 
 fn check(name: &str, main: &str, needs: &[&str], expected: &[&str]) -> Option<Vec<Unit>> {
     let units = common::units(name, &[("main.tex", main)], needs)?;
@@ -33,6 +34,34 @@ fn footnotes_in_environments_are_not_their_rows() {
         &["env:proof", "env:itemize", "env:quote"],
     ) {
         assert!(units.iter().all(|u| u.verdict.is_some()), "{units:?}");
+    }
+}
+
+/// A float in a proof is refused: LaTeX has 52 boxes for floats, each live compile would take
+/// one, and the output routine that gives them back never runs there. One that stays in the
+/// text (`[H]`) is an ordinary part of the proof.
+#[test]
+fn a_float_in_an_environment_waits_for_the_pass() {
+    let proof = |place: &str| {
+        format!(
+            "\\begin{{proof}}\nBefore.\n\\begin{{figure}}[{place}]\n\\rule{{2cm}}{{1cm}}\n\
+             \\caption{{A figure.}}\n\\end{{figure}}\nAfter.\n\\end{{proof}}\n\n"
+        )
+    };
+    let main = format!(
+        "\\documentclass{{article}}\n\\usepackage{{amsthm,float}}\n\\begin{{document}}\n{}{}\
+         \\end{{document}}\n",
+        proof("t"),
+        proof("H")
+    );
+    if let Some(units) = check(
+        "env-floats",
+        &main,
+        &["float.sty"],
+        &["env:proof", "env:proof"],
+    ) {
+        assert_eq!(units[0].reasons, [Reason::FloatInEnvironment]);
+        assert!(units[1].verdict.is_some(), "{units:?}");
     }
 }
 

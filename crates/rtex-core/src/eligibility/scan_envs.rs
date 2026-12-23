@@ -74,6 +74,12 @@ impl<'a> Scan<'a> {
                 // closes the paragraph unit at the first environment's end
                 self.push(Reason::TextAfterEnvironment);
             }
+            if self.env_depth > 0
+                && FLOAT_ENVS.contains(&env.as_str())
+                && !text[self.i..].starts_with("[H]")
+            {
+                self.push(Reason::FloatInEnvironment);
+            }
             if PICTURE_ENVS.contains(&env.as_str()) {
                 // a unit of its own (block), but its drawing commands are not
                 // allow-listed: probe mode compiles and compares it, or takes it from

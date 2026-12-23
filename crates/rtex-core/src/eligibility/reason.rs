@@ -11,6 +11,9 @@ pub enum Reason {
     EnvironmentBoundary,
     /// Text continues after a block environment inside the same span.
     TextAfterEnvironment,
+    /// A float inside another environment (a `figure` in a `proof`): the page builder places it,
+    /// and in the live engine it would take one of LaTeX's float boxes at every compile.
+    FloatInEnvironment,
     DisallowedEnvironment(String),
     ParagraphBreak,
     Verbatim,
