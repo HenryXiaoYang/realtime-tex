@@ -186,13 +186,13 @@ impl Policy {
     }
 }
 
-/// Whether the preamble defines the heading command `name` again (`\renewcommand`, `\def`,
-/// titlesec's `\titleformat`).
+/// Whether the preamble's text defines the heading command `name` again (`\renewcommand`, `\def`,
+/// `\let`, titlesec's `\titleformat`).
 fn redefines(text: &str, name: &str) -> bool {
     text.match_indices(&format!("\\{name}")).any(|(at, cs)| {
         let before = text[..at].trim_end_matches(['{', '*', ' ']);
         !text[at + cs.len()..].starts_with(|c: char| c.is_ascii_alphabetic())
-            && ["command", "\\def", "\\titleformat"]
+            && ["command", "\\def", "\\gdef", "\\let", "\\titleformat"]
                 .iter()
                 .any(|d| before.to_ascii_lowercase().ends_with(d))
     })
