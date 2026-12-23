@@ -55,6 +55,7 @@ end
 function S.on_error(...)
   S.errors[#S.errors + 1] = { message = status.lasterrorstring, context = status.lasterrorcontext,
                               line = tex.inputlineno }
+  S.limit_errors()
 end
 
 local C = dofile(kpse.find_file("rtex-serve-context.lua", "lua") or "rtex-serve-context.lua")(S)
@@ -108,6 +109,8 @@ local last_nfss = nil
 -- The TeX side runs `\loop\rtexstep\ifnum\rtexcontinue>0 \repeat`.
 S.current = nil
 local head_tokens, tail_after_group  -- built in init once the \luafunction slots are known
+-- What runs once a unit's groups are closed, up to S.finish.
+function S.tail(ctx) return ctx.after_group .. tail_after_group end
 
 -- Leak check: the meanings of the control sequences a unit's source mentions, before and
 -- after its compile (every distinct \name in the source; a name built with \csname is not
@@ -226,6 +229,7 @@ function S.begin_compile(req_id, ctx_id, source, pics)
     end
   end
   S.current = { req = req_id, ctx_id = ctx_id, ctx = ctx, font_changed = font_changed, t0 = 0,
+                iflevel = tex.currentiflevel,
                 t_read = S.t_read, t_decoded = S.t_decoded, names = cs_names(source),
                 lines = lines, pics_by_line = pics_by_line, pics_seen = 0, pics_used = 0 }
   S.current.meanings = meanings_of(S.current.names)
@@ -235,7 +239,7 @@ function S.begin_compile(req_id, ctx_id, source, pics)
   -- our own tokens use @ as a letter (kernel switches, float emulation); the source keeps the
   -- document's catcodes
   tex.print(S.cct, ftoks .. head_tokens .. ctx.head_extra)
-  local tail = ctx.tail_extra .. "\\par\\egroup\\endgroup" .. ctx.after_group .. tail_after_group
+  local tail = ctx.tail_extra .. "\\par\\egroup\\endgroup" .. S.tail(ctx)
   if callback.find("process_input_buffer") then
     -- `tex.print` does not run the line filters a file read runs (ctex/luatexja ends a line whose
     -- last character is CJK with a comment, so the line break adds no space). They look at the
@@ -383,6 +387,8 @@ local finish_body
 
 function S.finish()
   local cur = S.current
+  -- a unit with errors may leave groups open, and state that its end would have reset
+  if cur and not cur.rescued and (#S.errors > 0 or tex.currentgrouplevel > 0) then return S.rescue() end
   S.current = nil
   if not cur then return end
   if trace_file then trace(format("finish req %s errors %d", tostring(cur.req), #S.errors)) end
@@ -547,6 +553,9 @@ function S.init(boxnum, countnum, cctnum)
   S.picctl = P.new(cctnum)
   dl.pic_images = S.cache_images
   tex.print(cctnum, "\\newbox\\rtex@floatbox ")
+  -- what every request ends with, and S.rescue
+  local rescue = dofile(kpse.find_file("rtex-serve-rescue.lua", "lua") or "rtex-serve-rescue.lua")
+  tex.print(cctnum, rescue(S, base + 5))
   tex.print(cctnum, "\\def\\rtex@picns{rtex_serve}\\def\\rtex@picenvs{" .. table.concat(P.PICTURE_ENVS, ",") ..
             "}\\input{rtex-pic.tex}\\rtex@wrappicall ")
   -- LaTeX counters, and count registers named like them (rtex-counters.lua): idle values
@@ -570,7 +579,7 @@ function S.init(boxnum, countnum, cctnum)
   head_tokens = "\\luafunction" .. S.fn_mark .. " \\begingroup\\global\\setbox\\rtexbox\\vbox\\bgroup\\luafunction" .. S.fn_apply .. " "
   -- the title block's kernel macros (rtex-serve-patches.tex, 5) come back after every compile
   local restore_title = token.is_defined("rtex@restoretitle") and "\\rtex@restoretitle " or ""
-  tail_after_group = (nobreak_idle and "\\global\\@nobreaktrue " or "\\global\\@nobreakfalse ") .. restore_title .. "\\luafunction" .. S.fn_finish .. " "
+  tail_after_group = (nobreak_idle and "\\global\\@nobreaktrue " or "\\global\\@nobreakfalse ") .. restore_title .. "\\luafunction" .. S.fn_finish .. " \\rtex@guard "
   S.fp_base = S.fingerprint()
   S.font_outer = font.current()
   send{ op = "ready", banner = status.banner, luatex_version = status.luatex_version,
