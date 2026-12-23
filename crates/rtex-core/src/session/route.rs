@@ -467,7 +467,7 @@ fn unit_refusals(
         if lv == QUARANTINED && crashes >= MAX_CRASH_RETRIES {
             reasons.push("EngineFailed: the live engine hung or crashed on this paragraph repeatedly; it stays on the full compile until the preamble changes".into());
         } else if lv == QUARANTINED {
-            reasons.push("EngineFailed: the live engine hung or crashed on this paragraph; it stays on the full compile until it is edited after a clean full compile".into());
+            reasons.push("EngineFailed: the live engine hung or crashed on this paragraph; it stays on the full compile until it is edited, after a second crash until it is edited after a clean full compile".into());
         } else if lv == layout.layout_version {
             reasons.push(reason_str(&Reason::OverBudget(ms)));
         }

@@ -122,9 +122,11 @@ pub(super) fn deliver_layout(
         message,
         context: None,
     }));
-    if compile == CompileStatus::Ok && !restored {
+    match compile {
         // the state the live engine starts units from no longer comes from text that crashed it
-        s.live.lock().on_clean_pass(rev);
+        CompileStatus::Ok if !restored => s.live.lock().on_clean_pass(rev),
+        CompileStatus::CompiledWithErrors { .. } => s.live.lock().on_unclean_pass(),
+        _ => {}
     }
     if compile == CompileStatus::Failed {
         if restored {
