@@ -135,7 +135,9 @@ One per unit, built by the host from the latest capture (`EngineUnit::context_js
    `\@xfloat` set up its box as in the document; the box goes to a scratch register instead of
    the float queue (in the unit box `\@xfloat` takes its inner-mode branch, whose error is
    silenced), and its content is then put into the unit box.
-4. Feed the source lines with `tex.print`, then `\par\egroup\endgroup`.
+4. Feed the source lines with `tex.print`, then `\par\egroup\endgroup`. When a package filters
+   the lines TeX reads (`process_input_buffer`: ctex and luatexja), `\input` them from a file in
+   the work folder instead, because the filters do not run on `tex.print`.
 5. Restore every counter to its idle value. Check for leaks: compare the meaning of every
    control sequence the source mentions, and the engine state fingerprint. Walk the box to make
    the display list, and send the result.
