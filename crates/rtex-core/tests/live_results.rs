@@ -108,6 +108,22 @@ fn an_edit_waits_for_a_pass_when_the_live_engine_does_not_start() {
     d.until("pass", |e| matches!(e, Event::LayoutUpdate { .. }));
 }
 
+/// amsart keeps the abstract for `\maketitle`: compiled alone it leaves nothing to show.
+#[test]
+fn a_unit_that_sets_its_text_aside_waits_for_a_pass() {
+    let Some(d) = open(
+        "aside",
+        "\\documentclass{amsart}\n\\title{T}\n\\begin{document}\n\\begin{abstract}\nSome words of \
+         text.\n\\end{abstract}\n\\maketitle\n\nMore.\n\\end{document}\n",
+    ) else {
+        return;
+    };
+    let id = d.type_before("words", "new ");
+    let seen = d.until("pass", |e| matches!(e, Event::LayoutUpdate { .. }));
+    let live = |e: &Event| matches!(e, Event::ParagraphUpdate { edit_id, .. } if *edit_id == id);
+    assert!(!seen.iter().any(live), "{seen:?}");
+}
+
 /// The color operators among the items of `lines`.
 fn colors<'a>(lines: impl IntoIterator<Item = &'a Line>) -> Vec<String> {
     let items = lines.into_iter().flat_map(|l| &l.items);

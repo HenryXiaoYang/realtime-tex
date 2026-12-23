@@ -263,6 +263,12 @@ fn place_and_send(
         demote_span(s, &req, "no placement for the unit's rows");
         return;
     }
+    // a unit that sets its text aside (amsart's abstract, for \maketitle) has rows on the page only
+    if dl.lines.is_empty() && req.expected_rows > 0 {
+        drop(layout);
+        demote_span(s, &req, "the live compile sets no rows");
+        return;
+    }
     if s.cfg.debug_dir.is_some() {
         debug_placed_line(s, &req, &dl, &fragments);
     }
