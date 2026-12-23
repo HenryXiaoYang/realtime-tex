@@ -414,7 +414,9 @@ function C.envafter(name)
   C.env_depth = C.env_depth - 1
   if C.env_depth < 0 then C.env_depth = 0 end
   local cur = C.cur
-  if C.env_depth == 0 and cur and (cur.kind == "env" or cur.kind == "par" or cur.env_depth == 0) and tex.nest.ptr == 0 then unit_close() end
+  -- (runin: the paragraph that set the title of a run-in heading goes on into the environment)
+  if C.env_depth == 0 and cur and (cur.kind == "env" or cur.kind == "par" or cur.env_depth == 0 or cur.runin)
+    and tex.nest.ptr == 0 then unit_close() end
 end
 
 -- The output routine (wrapped at \begin{document}) and \@outputpage (for output routines set

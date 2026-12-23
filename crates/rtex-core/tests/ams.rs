@@ -27,3 +27,33 @@ fn run_in_headings_go_live_with_the_paragraph_that_sets_their_title() {
         assert_eq!(headings.count(), 4, "{class}: {units:?}");
     }
 }
+
+/// The paragraph that sets the title goes on into a theorem: the unit ends with that.
+#[test]
+fn a_run_in_heading_does_not_take_the_text_after_its_theorem() {
+    let main = format!(
+        "\\documentclass{{amsart}}\n\\newtheorem{{theorem}}{{Theorem}}\n\\begin{{document}}\n\
+         \\subsection{{One}}\n{PAR}\n\\begin{{theorem}}\n{PAR}\n\\end{{theorem}}\n\
+         {PAR}\n\\begin{{theorem}}\n{PAR}\n\\end{{theorem}}\n\n{PAR}\n\\end{{document}}\n"
+    );
+    let Some(units) = common::units("ams-thm", &[("main.tex", &main)], &["amsart.cls"]) else {
+        return;
+    };
+    assert_eq!(units.len(), 3, "{units:?}");
+    let live = |u: &common::Unit| matches!(u.verdict, Some(Ok(())));
+    assert!(units.iter().all(live), "{units:?}");
+}
+
+/// Text on the line of the `\\end` is still in the heading's span.
+#[test]
+fn text_right_after_the_list_of_a_run_in_heading_is_live() {
+    let main = format!(
+        "\\documentclass{{amsart}}\n\\begin{{document}}\n\\subsection{{One}} {PAR}\n\
+         \\begin{{itemize}}\n\\item {PAR}\n\\end{{itemize}} {PAR}\n\n{PAR}\n\\end{{document}}\n"
+    );
+    let Some(units) = common::units("ams-after", &[("main.tex", &main)], &["amsart.cls"]) else {
+        return;
+    };
+    let live = |u: &common::Unit| matches!(u.verdict, Some(Ok(())));
+    assert!(units.len() == 2 && units.iter().all(live), "{units:?}");
+}
