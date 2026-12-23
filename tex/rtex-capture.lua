@@ -187,11 +187,26 @@ local function thefmt_delta()
   return d
 end
 
+-- `last[k]` when it holds the same values as `t`, else `t`, which it then is
+local function keep(last, k, t)
+  local old = last[k]
+  for name, v in pairs(old and t or {}) do
+    if old[name] ~= v then old = nil; break end
+  end
+  last[k] = old or t
+  return last[k]
+end
+-- Most units and paragraphs have the parameters of the one before: they get the same tables,
+-- which the capture record's encoder is told of (`shared`).
+local shared, last_params, last_glues = {}, {}, {}
 local function params()
   local ints, dims, glues = {}, {}, {}
   for _, k in ipairs(INT_PARAMS) do ints[k] = tex.get(k) end
   for _, k in ipairs(DIM_PARAMS) do dims[k] = tex.get(k) end
-  for _, k in ipairs(GLUE_PARAMS) do glues[k] = { tex.getglue(k) } end
+  for _, k in ipairs(GLUE_PARAMS) do glues[k] = keep(last_glues, k, { tex.getglue(k) }) end
+  ints, dims = keep(last_params, "ints", ints), keep(last_params, "dims", dims)
+  glues = keep(last_params, "glues", glues)
+  shared[ints], shared[dims], shared[glues] = true, true, true
   return ints, dims, glues
 end
 local function nfss()
@@ -569,7 +584,7 @@ function C.finish()
   local path = out_path(C.jobname .. ".rtex.json")
   local f, err = io.open(path, "w")
   if not f then error("rtex-capture: cannot write " .. path .. ": " .. tostring(err)) end
-  f:write(json.encode(out))
+  f:write(json.encode(out, shared))
   f:close()
   texio.write_nl("term and log", string.format("rtex-capture: %d paragraphs, %d units, %d pages written", #paras, #C.units, C.page))
 end

@@ -21,6 +21,22 @@ check("json glyph fast path", json.encode({
   { "g", 1, 2, nil, -0.0, 5, 6, 7 }, { "g", 1, 2, nil, 4, 5.5, 6, 7 }, { "g", 1, "2", nil, 4, 5, 6, 7 },
 }) == '[["g",16,101,null,6636830,9118927,319903,3000],["g",1,2,3,4,5,6,7],'
   .. '["g",1,2,null,-0,5,6,7],["g",1,2,null,4,5.5,6,7],["g",1,"2",null,4,5,6,7]]')
+-- so do the placements of a unit's rows, unless a value needs the general path
+local function placement(x, line)
+  return { page = 3, row = 1, x = x, y = -7, w = 5, h = 6, d = 0, par = 9, line = line }
+end
+check("json placement fast path", json.encode({ placement(12.0, 2), placement(0.5, 2), placement(-0.0, 2), placement(1) })
+  == '[{"d":0,"h":6,"line":2,"page":3,"par":9,"row":1,"w":5,"x":12,"y":-7},'
+  .. '{"d":0,"h":6,"line":2,"page":3,"par":9,"row":1,"w":5,"x":0.5,"y":-7},'
+  .. '{"d":0,"h":6,"line":2,"page":3,"par":9,"row":1,"w":5,"x":-0,"y":-7},'
+  .. '{"d":0,"h":6,"page":3,"par":9,"row":1,"w":5,"x":1,"y":-7}]')
+do -- a table named as shared is encoded once and printed everywhere it occurs
+  local t = { b = { 1, 2 }, a = "x" }
+  local shared = { [t] = true }
+  local list = { t, { ints = t, z = t.b }, t }
+  check("json shared tables", json.encode(list, shared) == json.encode(list)
+    and shared[t] == '{"a":"x","b":[1,2]}')
+end
 check("json object keys sorted, escapes", json.encode({ b = 'x"\n', a = { 1.5, true, "\1" } })
   == '{"a":[1.5,true,"\\u0001"],"b":"x\\"\\n"}')
 

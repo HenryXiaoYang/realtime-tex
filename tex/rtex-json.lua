@@ -37,62 +37,87 @@ end
 -- The output goes to `buf` (pieces 1..nb): page display lists have hundreds of thousands of
 -- pieces, and `#buf` per append costs a binary search each time.
 local buf, nb
-local function encode_value(v)
+-- M.encode's `shared`: per table `true`, then the JSON it was encoded to
+local texts
+local encode_value
+local function encode_table(v)
+  if is_array(v) then
+    local n = #v
+    if n == 8 and v[1] == "g" then
+      -- a glyph item of a display list (most of a page): one format call
+      local f, c, x, y, w, ef = as_int(v[2]), as_int(v[3]), as_int(v[5]), as_int(v[6]), as_int(v[7]), as_int(v[8])
+      if f and c and x and y and w and ef then
+        local gi = v[4]
+        if gi == nil then -- TFM fonts
+          nb = nb + 1; buf[nb] = fmt('["g",%d,%d,null,%d,%d,%d,%d]', f, c, x, y, w, ef)
+          return
+        end
+        gi = as_int(gi)
+        if gi then
+          nb = nb + 1; buf[nb] = fmt('["g",%d,%d,%d,%d,%d,%d,%d]', f, c, gi, x, y, w, ef)
+          return
+        end
+      end
+    end
+    nb = nb + 1; buf[nb] = "["
+    for i = 1, n do
+      if i > 1 then nb = nb + 1; buf[nb] = "," end
+      -- display-list items are flat arrays of numbers and strings: no call per element
+      local x = v[i]
+      local tx = type(x)
+      if tx == "number" then nb = nb + 1; buf[nb] = num(x)
+      elseif tx == "string" then nb = nb + 1; buf[nb] = '"' .. esc(x) .. '"'
+      else encode_value(x) end
+    end
+    nb = nb + 1; buf[nb] = "]"
+  else
+    if v.row and v.line then
+      -- a row's placement in the capture record (place_row, thousands per document): one
+      -- format call too
+      local d, h, line, page, par = as_int(v.d), as_int(v.h), as_int(v.line), as_int(v.page), as_int(v.par)
+      local row, w, x, y = as_int(v.row), as_int(v.w), as_int(v.x), as_int(v.y)
+      if d and h and line and page and par and row and w and x and y then
+        nb = nb + 1
+        buf[nb] = fmt('{"d":%d,"h":%d,"line":%d,"page":%d,"par":%d,"row":%d,"w":%d,"x":%d,"y":%d}',
+          d, h, line, page, par, row, w, x, y)
+        return
+      end
+    end
+    nb = nb + 1; buf[nb] = "{"
+    local keys, nk = {}, 0
+    for k in next, v do nk = nk + 1; keys[nk] = tostring(k) end
+    sort(keys)
+    for i = 1, nk do
+      local k = keys[i]
+      nb = nb + 1; buf[nb] = (i > 1 and ',"' or '"') .. esc(k) .. '":'
+      encode_value(v[k] == nil and v[tonumber(k)] or v[k])
+    end
+    nb = nb + 1; buf[nb] = "}"
+  end
+end
+function encode_value(v)
   local tv = type(v)
   if tv == "number" then nb = nb + 1; buf[nb] = num(v)
   elseif tv == "string" then nb = nb + 1; buf[nb] = '"' .. esc(v) .. '"'
   elseif tv == "table" then
-    if is_array(v) then
-      local n = #v
-      if n == 8 and v[1] == "g" then
-        -- a glyph item of a display list (most of a page): one format call
-        local f, c, x, y, w, ef = as_int(v[2]), as_int(v[3]), as_int(v[5]), as_int(v[6]), as_int(v[7]), as_int(v[8])
-        if f and c and x and y and w and ef then
-          local gi = v[4]
-          if gi == nil then -- TFM fonts
-            nb = nb + 1; buf[nb] = fmt('["g",%d,%d,null,%d,%d,%d,%d]', f, c, x, y, w, ef)
-            return
-          end
-          gi = as_int(gi)
-          if gi then
-            nb = nb + 1; buf[nb] = fmt('["g",%d,%d,%d,%d,%d,%d,%d]', f, c, gi, x, y, w, ef)
-            return
-          end
-        end
-      end
-      nb = nb + 1; buf[nb] = "["
-      for i = 1, n do
-        if i > 1 then nb = nb + 1; buf[nb] = "," end
-        -- display-list items are flat arrays of numbers and strings: no call per element
-        local x = v[i]
-        local tx = type(x)
-        if tx == "number" then nb = nb + 1; buf[nb] = num(x)
-        elseif tx == "string" then nb = nb + 1; buf[nb] = '"' .. esc(x) .. '"'
-        else encode_value(x) end
-      end
-      nb = nb + 1; buf[nb] = "]"
-    else
-      nb = nb + 1; buf[nb] = "{"
-      local keys, nk = {}, 0
-      for k in next, v do nk = nk + 1; keys[nk] = tostring(k) end
-      sort(keys)
-      for i = 1, nk do
-        local k = keys[i]
-        nb = nb + 1; buf[nb] = (i > 1 and ',"' or '"') .. esc(k) .. '":'
-        encode_value(v[k] == nil and v[tonumber(k)] or v[k])
-      end
-      nb = nb + 1; buf[nb] = "}"
-    end
+    local text = texts and texts[v]
+    if text == true then
+      local from = nb + 1
+      encode_table(v)
+      texts[v] = concat(buf, "", from, nb)
+    elseif text then nb = nb + 1; buf[nb] = text
+    else encode_table(v) end
   elseif tv == "nil" then nb = nb + 1; buf[nb] = "null"
   elseif tv == "boolean" then nb = nb + 1; buf[nb] = v and "true" or "false"
   else nb = nb + 1; buf[nb] = '"' .. esc(tostring(v)) .. '"' end
 end
-function M.encode(v)
-  local outer, outer_n = buf, nb -- reentrant (a __tostring calling encode)
-  buf, nb = {}, 0
+-- `shared`: the tables that occur many times in `v` ({ [table] = true }), encoded once each
+function M.encode(v, shared)
+  local outer, outer_n, outer_texts = buf, nb, texts -- reentrant (a __tostring calling encode)
+  buf, nb, texts = {}, 0, shared
   encode_value(v)
   local s = concat(buf, "", 1, nb)
-  buf, nb = outer, outer_n
+  buf, nb, texts = outer, outer_n, outer_texts
   return s
 end
 
