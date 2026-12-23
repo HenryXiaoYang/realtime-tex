@@ -51,7 +51,9 @@
   - text that uses macros defined next to text with `\newcommand` or `\DeclareRobustCommand`;
   - lists, theorems, proofs and quotes with a footnote, and displays with `\intertext` or a
     number on its own line, whose rows could also be drawn on the wrong page;
-  - REVTeX paragraphs across a page break.
+  - REVTeX paragraphs across a page break;
+  - `\subsection` and `\subsubsection` of the AMS classes (`amsart`, `amsproc`, `amsbook`), which
+    are set at the start of the paragraph below them. That paragraph went live without its title.
 - Live edits that showed something else than the full compile:
   - a paragraph with a float in it (no blank line before the float) lost the text after the float.
     It now waits for the full compile (`SplitParagraph`), and so does a figure or table inside
