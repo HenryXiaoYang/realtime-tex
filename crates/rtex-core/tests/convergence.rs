@@ -7,6 +7,7 @@ use rtex_core::fixtures::{generate, FontSet, Variant};
 use rtex_core::session::CompileStatus;
 use rtex_core::texlive::TexLive;
 use rtex_core::{Convergence, Edit, Event, Session, SessionConfig};
+use std::path::Path;
 use std::time::Duration;
 
 fn setup(
@@ -47,6 +48,70 @@ fn wait_layout(s: &Session, secs: u64) -> Event {
         }
         return ev;
     }
+}
+
+/// The session's last layout equals a fresh instrumented run of its text: page display lists,
+/// placements and PDF.
+fn assert_layout_equals_fresh_run(tl: &TexLive, s: &Session, root: &Path) {
+    // fresh instrumented run of the final text in a separate directory
+    let final_text = s.document_text("main.tex").unwrap();
+    let fresh_src = root.join("fresh-src");
+    std::fs::create_dir_all(&fresh_src).unwrap();
+    std::fs::write(fresh_src.join("main.tex"), &final_text).unwrap();
+    let fresh = run_pass(
+        tl,
+        &fresh_src,
+        "main.tex",
+        &root.join("fresh-out"),
+        5,
+        BibTool::Auto,
+        true,
+    )
+    .unwrap();
+    assert!(fresh.aux_stable);
+    // compare page display lists and per-paragraph placements with the session's layout
+    // passes run in build/bg/pass-0 and pass-1 alternately: the last one holds the layout
+    let session_out = [0, 1]
+        .iter()
+        .map(|n| root.join("build").join("bg").join(format!("pass-{n}")))
+        .filter(|d| d.join("main.rtex.json").exists())
+        .max_by_key(|d| {
+            std::fs::metadata(d.join("main.rtex.json"))
+                .and_then(|m| m.modified())
+                .ok()
+        })
+        .expect("a pass directory");
+    for n in 1..=fresh.capture.json.pages {
+        let a = std::fs::read(session_out.join(format!("main.rtex-page{n}.bin"))).unwrap();
+        let b = std::fs::read(
+            root.join("fresh-out")
+                .join(format!("main.rtex-page{n}.bin")),
+        )
+        .unwrap();
+        assert_eq!(
+            a, b,
+            "page {n} display list differs between converged session layout and fresh run"
+        );
+    }
+    // the paragraphs of the table of contents come from the .toc of the pass directory; on Windows
+    // TeX may write its drive letter in the other case
+    let paragraphs = |dir: &Path| {
+        let json = std::fs::read_to_string(dir.join("main.rtex.json")).unwrap();
+        let dir = rtex_core::paths::tex(&rtex_core::paths::canonical(dir).unwrap());
+        serde_json::from_str::<serde_json::Value>(&json.replace(&dir[1..], "")).unwrap()
+            ["paragraphs"]
+            .take()
+    };
+    assert_eq!(
+        paragraphs(&session_out),
+        paragraphs(&root.join("fresh-out"))
+    );
+    // and the PDFs are equal (instrumented vs instrumented, different runs)
+    let d = rtex_verify_compare(
+        &session_out.join("main.pdf"),
+        &root.join("fresh-out").join("main.pdf"),
+    );
+    assert!(d, "PDFs differ");
 }
 
 #[test]
@@ -120,61 +185,115 @@ fn converged_layout_equals_fresh_instrumented_run() {
         }
     }
     let versions = converged.expect("converged");
-    // fresh instrumented run of the final text in a separate directory
-    let final_text = s.document_text("main.tex").unwrap();
-    let fresh_src = root.join("fresh-src");
-    std::fs::create_dir_all(&fresh_src).unwrap();
-    std::fs::write(fresh_src.join("main.tex"), &final_text).unwrap();
-    let fresh = run_pass(
-        &tl,
-        &fresh_src,
-        "main.tex",
-        &root.join("fresh-out"),
-        5,
-        BibTool::Auto,
-        true,
-    )
-    .unwrap();
-    assert!(fresh.aux_stable);
-    // compare page display lists and per-paragraph placements with the session's layout
-    // passes run in build/bg/pass-0 and pass-1 alternately: the last one holds the layout
-    let session_out = [0, 1]
-        .iter()
-        .map(|n| root.join("build").join("bg").join(format!("pass-{n}")))
-        .filter(|d| d.join("main.rtex.json").exists())
-        .max_by_key(|d| {
-            std::fs::metadata(d.join("main.rtex.json"))
-                .and_then(|m| m.modified())
-                .ok()
-        })
-        .expect("a pass directory");
-    for n in 1..=fresh.capture.json.pages {
-        let a = std::fs::read(session_out.join(format!("main.rtex-page{n}.bin"))).unwrap();
-        let b = std::fs::read(
-            root.join("fresh-out")
-                .join(format!("main.rtex-page{n}.bin")),
+    assert!(versions.layout_version >= 2);
+    assert_layout_equals_fresh_run(&tl, &s, &root);
+    s.close();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_run_an_edit_overtakes_ends_early_and_references_settle_afterwards() {
+    let Ok(tl) = TexLive::discover() else {
+        eprintln!("SKIP: no lualatex");
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("rtex-overtaken-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    // every pass waits in the body while the gate is shut
+    let gate = root.join("gate-open");
+    let main = format!(
+        "\\documentclass{{article}}\n\\pdfvariable suppressoptionalinfo 1023\n\
+         \\begin{{document}}\n\\directlua{{while not io.open([[{}]]) do os.sleep(0.02) end}}\n\
+         \\tableofcontents\n\nSee section~\\ref{{last}} on page~\\pageref{{last}}.\n\n\
+         \\newpage\n\\section{{Last}}\\label{{last}}\n\nThe last paragraph.\n\\end{{document}}\n",
+        rtex_core::paths::tex(&gate)
+    );
+    std::fs::write(project.join("main.tex"), main).unwrap();
+    let mut cfg = SessionConfig::new(&project, "main.tex");
+    cfg.build_dir = root.join("build");
+    // time to shut the gate again before the next run
+    cfg.debounce = Duration::from_secs(1);
+    let bg = cfg.build_dir.join("bg");
+    let s = Session::open(cfg).unwrap();
+    let add_section = |n: u32| {
+        let at = s
+            .document_text("main.tex")
+            .unwrap()
+            .find("\\newpage")
+            .unwrap();
+        let text = format!("\\newpage\n\\section{{Added {n}}}\n\n");
+        s.apply_edit(
+            "main.tex",
+            Edit {
+                start_byte: at,
+                end_byte: at,
+                text,
+            },
         )
         .unwrap();
-        assert_eq!(
-            a, b,
-            "page {n} display list differs between converged session layout and fresh run"
-        );
-    }
-    let a: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(session_out.join("main.rtex.json")).unwrap())
-            .unwrap();
-    let b: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(root.join("fresh-out").join("main.rtex.json")).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(a["paragraphs"], b["paragraphs"]);
-    assert!(versions.layout_version >= 2);
-    // and the PDFs are equal (instrumented vs instrumented, different runs)
-    let d = rtex_verify_compare(
-        &session_out.join("main.pdf"),
-        &root.join("fresh-out").join("main.pdf"),
+    };
+    let wait_pass_in = |dir: &str| {
+        let t0 = std::time::Instant::now();
+        while !bg.join(dir).join("main.aux").exists() {
+            assert!(t0.elapsed() < Duration::from_secs(120), "no pass in {dir}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    // the first run (three passes when left alone) is overtaken in its first pass
+    wait_pass_in("pass-0");
+    add_section(1);
+    std::fs::write(&gate, "").unwrap();
+    let Event::LayoutUpdate {
+        convergence,
+        passes,
+        ..
+    } = wait_layout(&s, 180)
+    else {
+        unreachable!()
+    };
+    assert!(
+        matches!(convergence, Convergence::Stale { .. }),
+        "{convergence:?}"
     );
-    assert!(d, "PDFs differ");
+    assert_eq!(passes, 1);
+    // its references are not settled: the next session must not start from it
+    std::fs::remove_file(&gate).unwrap();
+    wait_pass_in("pass-1");
+    assert!(
+        rtex_core::restore::current_dir(&bg.join("restore")).is_none(),
+        "saved a layout whose references are not settled"
+    );
+    std::fs::write(&gate, "").unwrap();
+    let Event::LayoutUpdate { pages_total, .. } = wait_layout(&s, 180) else {
+        unreachable!()
+    };
+    assert_eq!(pages_total, 3, "another pass on the text before the edit");
+    // an edit during each of the next runs, then none
+    for n in 2..5 {
+        add_section(n);
+        std::thread::sleep(Duration::from_millis(1300));
+    }
+    loop {
+        let Event::LayoutUpdate {
+            versions,
+            convergence,
+            ..
+        } = wait_layout(&s, 180)
+        else {
+            unreachable!()
+        };
+        match convergence {
+            // a pass can fit between two of the edits
+            Convergence::Converged if versions.source_revision == s.versions().source_revision => {
+                break
+            }
+            Convergence::Converged | Convergence::Stale { .. } => {}
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_layout_equals_fresh_run(&tl, &s, &root);
     s.close();
     let _ = std::fs::remove_dir_all(&root);
 }
