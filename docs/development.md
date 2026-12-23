@@ -67,7 +67,7 @@ The integration tests in `crates/rtex-core/tests/`:
 | `missing_biber.rs` | a document that needs biber shows and exports its pages without it |
 | `standby.rs` | the standby engine gives the same layout as a fresh run |
 | `capture_groups.rs` | paragraphs that start inside a group |
-| `twocolumn.rs` | every unit of a two-column document has its lines as rows |
+| `twocolumn.rs` | every unit of a two-column document has its lines as rows, also when the class replaces `\output` |
 | `page_material.rs` | footnotes and floats in environments are not their rows, paragraphs in displays are; caption names changed in the body |
 | `ieeetran.rs` | IEEEtran's own float boxes, its run-in headings and the paragraphs after them compiled live equal the full run |
 | `piccache_live.rs` | cached pictures in the live engine |
