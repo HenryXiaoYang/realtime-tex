@@ -69,6 +69,9 @@ pub fn units(name: &str, files: &[(&str, &str)], needs: &[&str]) -> Option<Vec<U
                 .as_deref()
                 .filter(|_| c.runin && !runs_into_title(&src)),
         ));
+        if store.splits_paragraph(id) {
+            reasons.push(Reason::SplitParagraph);
+        }
         let verdict = reasons.is_empty().then(|| {
             srv.set_context(eu.uid, &eu.context_json()).unwrap();
             let (res, _) = srv.compile(eu.uid, &src).unwrap();

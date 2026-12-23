@@ -15,7 +15,7 @@ use crate::document::{ParaId, Revision};
 use crate::eligibility::UnitShape;
 use rtex_dl::{DisplayList, Sp};
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Serialize)]
@@ -176,6 +176,8 @@ pub struct LayoutStore {
     pub snapshot_revision: Revision,
     pub units: Vec<EngineUnit>,
     pub by_span: HashMap<ParaId, usize>,
+    /// Spans that are only a part of a captured paragraph (`splits_paragraph`).
+    split_spans: HashSet<ParaId>,
     pub pages: BTreeMap<i64, DisplayList>,
     pub page_hashes: BTreeMap<i64, u64>,
     pub snapshot_spans: Vec<SnapshotSpan>,

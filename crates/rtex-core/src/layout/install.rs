@@ -5,7 +5,7 @@ use crate::capture::{CaptureResult, CapturedParagraph, CapturedUnit};
 use crate::document::{ParaId, Revision};
 use crate::eligibility::UnitShape;
 use rtex_dl::DisplayList;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// The capture reports physical input lines. When source spans share a line, use the
@@ -63,6 +63,7 @@ impl LayoutStore {
         self.by_span.clear();
         let per_span_count = self.units_from_capture(cap, &snapshot);
         self.merge_composite_units(per_span_count);
+        self.split_spans = self.find_split_spans(&snapshot);
         let changed = self.install_pages(cap)?;
         self.snapshot_index = snapshot
             .iter()
@@ -244,6 +245,27 @@ impl LayoutStore {
                 }
             }
         }
+    }
+
+    /// The spans that share one captured unit: its lines go past its span into one that has no
+    /// unit of its own. The source is cut at a float's `\end`, but the paragraph the float began
+    /// in goes on after it when no blank line follows. A heading ends the paragraph before it.
+    fn find_split_spans(&self, snapshot: &[SnapshotSpan]) -> HashSet<ParaId> {
+        let mut split = HashSet::new();
+        for (i, from) in snapshot.iter().enumerate() {
+            let Some(end) = self.unit(from.id).and_then(|u| u.captured.end_line) else {
+                continue;
+            };
+            for to in snapshot[i + 1..].iter().take_while(|to| {
+                to.file == from.file && to.first_line <= end && self.unit(to.id).is_none()
+            }) {
+                let ends_paragraph = matches!(to.shape, None | Some(UnitShape::Heading(_)));
+                if to.first_line > from.last_line && !ends_paragraph {
+                    split.extend([from.id, to.id]);
+                }
+            }
+        }
+        split
     }
 
     /// Reads the pass's page lists and returns the pages that changed.

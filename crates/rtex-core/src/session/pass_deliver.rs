@@ -440,6 +440,7 @@ fn placements_and_eligibility(
                 })
                 .unwrap_or(false);
         if source_ok
+            && !layout.splits_paragraph(*id)
             && check_engine_unit(
                 &c.kind,
                 &c.everypar,

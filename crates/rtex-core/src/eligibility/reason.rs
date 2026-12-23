@@ -14,6 +14,9 @@ pub enum Reason {
     /// A float inside another environment (a `figure` in a `proof`): the page builder places it,
     /// and in the live engine it would take one of LaTeX's float boxes at every compile.
     FloatInEnvironment,
+    /// The span is not a whole TeX paragraph: a float begun inside one (the text after it is a
+    /// span of its own, but the paragraph goes on), or a title set at the start of the next span.
+    SplitParagraph,
     DisallowedEnvironment(String),
     ParagraphBreak,
     Verbatim,

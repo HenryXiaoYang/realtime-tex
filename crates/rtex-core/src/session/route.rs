@@ -40,6 +40,9 @@ impl Session {
         }
         let (shape, needs_probe, vocab) = self.source_refusals(text, policy, &mut reasons);
         let (over_budget, crashes) = self.live_refusals(span, layout, &mut reasons);
+        if layout.splits_paragraph(span.id) {
+            reasons.push(reason_str(&Reason::SplitParagraph));
+        }
         let mut seq = 0i64;
         let mut ctx: Option<serde_json::Value> = None;
         let mut expected_rows = 0i64;

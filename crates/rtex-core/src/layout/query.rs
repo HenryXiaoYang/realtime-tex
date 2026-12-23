@@ -42,6 +42,11 @@ impl LayoutStore {
             .map(|i| &self.snapshot_spans[*i])
     }
 
+    /// Is span `id` only a part of a paragraph the pass typeset as one?
+    pub fn splits_paragraph(&self, id: ParaId) -> bool {
+        self.split_spans.contains(&id)
+    }
+
     /// The text of span `id` as the installed pass typeset it.
     pub fn snapshot_text(&self, id: ParaId) -> Option<&str> {
         self.snapshot_index
