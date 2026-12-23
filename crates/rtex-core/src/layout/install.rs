@@ -63,6 +63,7 @@ impl LayoutStore {
         self.by_span.clear();
         let per_span_count = self.units_from_capture(cap, &snapshot);
         self.merge_composite_units(per_span_count);
+        self.group_open_around(&snapshot);
         self.split_spans = self.find_split_spans(&snapshot);
         let changed = self.install_pages(cap)?;
         self.snapshot_index = snapshot
@@ -194,6 +195,7 @@ impl LayoutStore {
             let mut members = Vec::new();
             let mut flags: BTreeMap<String, i64> = BTreeMap::new();
             let mut end_line = None;
+            let mut group = None;
             let mut uids = Vec::new();
             let mut advanced: BTreeMap<String, i64> = BTreeMap::new();
             for i in rest {
@@ -208,10 +210,12 @@ impl LayoutStore {
                     *flags.entry(k.clone()).or_default() += v;
                 }
                 end_line = u.captured.end_line.or(end_line);
+                group = u.captured.group.clone();
                 uids.push(u.uid);
                 merged_away.push(*i);
             }
             let f = &mut self.units[*first];
+            f.captured.group = group;
             f.captured.placements.extend(placements);
             for (k, p) in f.captured.placements.iter_mut().enumerate() {
                 p.row = k as i64 + 1;
@@ -244,6 +248,31 @@ impl LayoutStore {
                     eu.span = None; // ambiguous: several units for one span
                 }
             }
+        }
+    }
+
+    /// Gives a paragraph inside a group that began before its span (`\begingroup\small` above
+    /// several paragraphs) that group's font and color instead of the ones outside. A blank line
+    /// ends a span, so a group still open at the one that ended the paragraph is not the span's
+    /// own; `{\Large Title\par}` ends its paragraph within the span.
+    fn group_open_around(&mut self, snapshot: &[SnapshotSpan]) {
+        for span in snapshot {
+            let Some(&i) = self.by_span.get(&span.id) else {
+                continue;
+            };
+            let u = &mut self.units[i];
+            if u.captured.end_line <= Some(span.last_line) {
+                continue;
+            }
+            let Some(g) = u.captured.group.take() else {
+                continue;
+            };
+            if let Some(b) = u.first_para.as_mut().and_then(|p| p.begin.as_mut()) {
+                b.nfss = g.nfss.clone();
+                b.color = g.color.clone();
+            }
+            u.captured.nfss = g.nfss;
+            u.captured.color = g.color;
         }
     }
 

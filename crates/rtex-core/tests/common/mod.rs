@@ -14,6 +14,9 @@ use rtex_core::texlive::TexLive;
 #[derive(Debug)]
 pub struct Unit {
     pub name: String,
+    pub source: String,
+    /// The color its live compile starts with.
+    pub color: Option<String>,
     pub reasons: Vec<Reason>,
     pub verdict: Option<Result<(), String>>,
 }
@@ -82,6 +85,8 @@ pub fn units(name: &str, files: &[(&str, &str)], needs: &[&str]) -> Option<Vec<U
         });
         out.push(Unit {
             name: format!("{}:{}", eu.kind(), eu.name().unwrap_or_default()),
+            source: src,
+            color: c.color.clone(),
             reasons,
             verdict,
         });

@@ -59,6 +59,14 @@ pub struct Placement {
     pub d: Sp,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct GroupState {
+    #[serde(default)]
+    pub nfss: Nfss,
+    #[serde(default)]
+    pub color: Option<String>,
+}
+
 /// A fast-path unit as seen by the capture run: a top-level paragraph, a block environment
 /// or a heading, with the state in force when it began and where its rows were shipped.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -117,6 +125,10 @@ pub struct CapturedUnit {
     pub nfss: Nfss,
     #[serde(default)]
     pub color: Option<String>,
+    /// A paragraph after which a group was still open: the font and color in that group (`nfss`
+    /// and `color` are the ones outside of it).
+    #[serde(default)]
+    pub group: Option<GroupState>,
     #[serde(default)]
     pub ints: BTreeMap<String, i64>,
     #[serde(default)]
