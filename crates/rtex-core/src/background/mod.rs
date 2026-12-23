@@ -17,6 +17,7 @@ use crate::texlive::TexLive;
 use anyhow::Result;
 use auxfiles::*;
 use index::*;
+use parking_lot::Mutex;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
@@ -109,6 +110,7 @@ pub fn run_pass_with(
             aux_dir: out_dir,
             max_passes,
             bib,
+            biber_ran_on: &Default::default(),
         },
         &mut runner,
         &mut |_, _| true,
@@ -125,6 +127,9 @@ pub struct PassPlan<'a> {
     pub aux_dir: &'a Path,
     pub max_passes: u32,
     pub bib: BibTool,
+    /// What Biber last read (`biber_input`) and the .bbl it then wrote, kept between runs: it
+    /// is not started again while both are the same.
+    pub biber_ran_on: &'a Mutex<Option<(u64, Vec<u8>)>>,
 }
 
 /// `run_pass_with` with the single pass supplied by `runner` (a fresh lualatex, or a standby
@@ -143,6 +148,7 @@ pub fn run_pass_with_runner(
         aux_dir,
         max_passes,
         bib,
+        biber_ran_on,
     } = plan;
     std::fs::create_dir_all(aux_dir)?;
     let main_dir = match crate::paths::folder(main) {
@@ -186,11 +192,27 @@ pub fn run_pass_with_runner(
         // again when a pass cites more (an entry whose note cites another entry)
         if wants_bib && bib_ran_on != bib_now {
             let tool = if bcf.exists() { "biber" } else { "bibtex" };
-            let mut cmd = Command::new(tool);
-            // in the main file's folder, as `latexmk -cd` runs it: a document-relative database
-            // (`\bibliography{../../refs}`) is found from there; the outputs go to the pass
-            // directory
-            cmd.current_dir(&main_dir);
+            // .bib and .bst files at the top of the snapshot; biblatex's BibTeX backend
+            // writes its control database (<jobname>-blx.bib) next to the aux file
+            let search = format!(
+                "{}{sep}{}{sep}",
+                crate::paths::tex(snapshot_dir),
+                crate::paths::tex(out_dir),
+                sep = crate::paths::SEARCH_SEP
+            );
+            let command = |program: &str| {
+                let mut cmd = Command::new(program);
+                // in the main file's folder, as `latexmk -cd` runs it: a document-relative
+                // database (`\bibliography{../../refs}`) is found from there; the outputs go to
+                // the pass directory
+                cmd.current_dir(&main_dir);
+                if let Some(d) = &tl.bin_dir {
+                    crate::paths::prepend_bin_dir(&mut cmd, d);
+                }
+                cmd.env("BIBINPUTS", &search).env("BSTINPUTS", &search);
+                cmd
+            };
+            let mut cmd = command(tool);
             if tool == "biber" {
                 cmd.arg(format!("--output-directory={}", crate::paths::tex(out_dir)))
                     .arg(&jobname);
@@ -200,30 +222,31 @@ pub fn run_pass_with_runner(
                     .env("openout_any", "a")
                     .env("MIKTEX_ALLOWUNSAFEOUTPUTFILES", "1");
             }
-            if let Some(d) = &tl.bin_dir {
-                crate::paths::prepend_bin_dir(&mut cmd, d);
-            }
-            // .bib and .bst files at the top of the snapshot; biblatex's BibTeX backend
-            // writes its control database (<jobname>-blx.bib) next to the aux file
-            let search = format!(
-                "{}{sep}{}{sep}",
-                crate::paths::tex(snapshot_dir),
-                crate::paths::tex(out_dir),
-                sep = crate::paths::SEARCH_SEP
-            );
-            cmd.env("BIBINPUTS", &search).env("BSTINPUTS", &search);
-            bib_error = None;
-            match cmd.output() {
-                Ok(out) if !out.status.success() => {
-                    log::warn!("{tool} failed: {}", String::from_utf8_lossy(&out.stderr))
+            // read before the run: a database saved while it runs is a change
+            let input = bib_now.filter(|_| tool == "biber").and_then(|now| {
+                let kpsewhich = command("kpsewhich");
+                biber_input(tl, now, &main_dir, out_dir, &jobname, kpsewhich)
+            });
+            let with_bbl = || {
+                let bbl = std::fs::read(out_dir.join(format!("{jobname}.bbl"))).ok()?;
+                Some((input?, bbl))
+            };
+            let mut ran_on = biber_ran_on.lock();
+            if ran_on.is_none() || *ran_on != with_bbl() {
+                *ran_on = None;
+                bib_error = None;
+                match cmd.output() {
+                    Ok(out) if !out.status.success() => {
+                        log::warn!("{tool} failed: {}", String::from_utf8_lossy(&out.stderr))
+                    }
+                    Err(e) => {
+                        log::warn!("running {tool}: {e}");
+                        bib_error = Some(format!(
+                            "{tool} could not be run, so the bibliography is not up to date: {e}"
+                        ));
+                    }
+                    Ok(_) => *ran_on = with_bbl(),
                 }
-                Err(e) => {
-                    log::warn!("running {tool}: {e}");
-                    bib_error = Some(format!(
-                        "{tool} could not be run, so the bibliography is not up to date: {e}"
-                    ));
-                }
-                _ => {}
             }
             bib_ran_on = bib_now;
         }

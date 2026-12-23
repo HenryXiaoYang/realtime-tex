@@ -216,3 +216,127 @@ fn body_snapshot_keeps_line_numbers() {
     assert_eq!(body.lines().count(), main.lines().count());
     assert_eq!(body.lines().nth(4), Some("First line of the body."));
 }
+
+/// Biber runs again when anything it reads changed, when it failed, and when its .bbl is gone;
+/// `biber` and `kpsewhich` are scripts here.
+#[cfg(unix)]
+#[test]
+fn biber_runs_again_only_when_what_it_reads_changed() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("rtex-biber-again-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (bin, src, out) = (dir.join("bin"), dir.join("src"), dir.join("out"));
+    for d in [&bin, &src, &out, &dir.join("tree")] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let put = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    let script = |name: &str, text: &str| {
+        put(
+            name,
+            &format!("#!/bin/sh\ncd '{}'\n{text}\n", dir.display()),
+        );
+        let mode = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(dir.join(name), mode).unwrap();
+    };
+    const BIBER: &str = "echo run >> runs\necho bbl > out/main.bbl\ntest ! -e fail";
+    script("bin/biber", BIBER);
+    // the TeX tree
+    script(
+        "bin/kpsewhich",
+        "for f; do test -e \"tree/$f\" && echo \"$PWD/tree/$f\"; done",
+    );
+    let bcf = |sources: &[&str], glob: &str| {
+        let source = |s: &&str| {
+            format!("<bcf:datasource type=\"file\" datatype=\"bibtex\"{glob}>{s}</bcf:datasource>")
+        };
+        put(
+            "out/main.bcf",
+            &sources.iter().map(source).collect::<String>(),
+        );
+    };
+    let elsewhere = dir.join("elsewhere.bib");
+    let sources = ["near.bib", "tree.bib", elsewhere.to_str().unwrap()];
+    for f in ["src/near.bib", "tree/tree.bib", "elsewhere.bib"] {
+        put(f, "one");
+    }
+    bcf(&sources, "");
+    put("out/main.aux", "");
+    put("out/main.log", "");
+
+    let tl = TexLive {
+        bin_dir: Some(bin),
+        lualatex: "lualatex".into(),
+        rtex_texdir: Default::default(),
+        project_dir: None,
+        main_dir: None,
+        math_owner_attribute: None,
+    };
+    let memo = Default::default();
+    // how often Biber was started since the last call, in a run of one pass
+    let started = || {
+        let mut pass = |_| {
+            Ok(CaptureResult {
+                out_dir: out.clone(),
+                jobname: "main".into(),
+                json: Default::default(),
+                pdf: out.join("main.pdf"),
+                log: out.join("main.log"),
+                wall: Default::default(),
+                exit_ok: true,
+            })
+        };
+        let plan = PassPlan {
+            tl: &tl,
+            snapshot_dir: &src,
+            main: "main.tex",
+            aux_dir: &out,
+            max_passes: 1,
+            bib: BibTool::Auto,
+            biber_ran_on: &memo,
+        };
+        let outcome = run_pass_with_runner(plan, &mut pass, &mut |_, _| true).unwrap();
+        assert!(outcome.bib_ran);
+        let runs = std::fs::read_to_string(dir.join("runs")).unwrap_or_default();
+        let _ = std::fs::remove_file(dir.join("runs"));
+        runs.lines().count()
+    };
+    let runs_once = |what: &str| {
+        assert_eq!(started(), 1, "{what}");
+        assert_eq!(started(), 0, "{what}, then nothing");
+    };
+    let runs_always = |what: &str| {
+        assert_eq!(started(), 1, "{what}");
+        assert_eq!(started(), 1, "{what}, again");
+    };
+    runs_once("first");
+    for f in ["src/near.bib", "tree/tree.bib", "elsewhere.bib"] {
+        put(f, "two");
+        runs_once(f);
+    }
+    put("src/tree.bib", "one");
+    runs_once("a database that now comes before the tree's");
+    std::fs::remove_file(out.join("main.bbl")).unwrap();
+    runs_once("no .bbl");
+    put("out/main.bbl", "half");
+    runs_once("another .bbl");
+    script("bin/biber", &format!("{BIBER} # new version"));
+    runs_once("another Biber");
+    put("fail", "");
+    put("src/near.bib", "three");
+    runs_always("a failed run");
+    std::fs::remove_file(dir.join("fail")).unwrap();
+    runs_once("the run after it");
+    for conf in ["src/biber.conf", "src/.biber.conf", "tree/biber.conf"] {
+        put(conf, "");
+        runs_always(conf);
+        std::fs::remove_file(dir.join(conf)).unwrap();
+        runs_once("without it");
+    }
+    bcf(&sources[..2], "");
+    runs_once("another control file");
+    bcf(&["*.bib"], " glob=\"true\"");
+    runs_always("a wildcard");
+    bcf(&["https://example.org/refs.bib"], "");
+    runs_always("a remote database");
+    let _ = std::fs::remove_dir_all(&dir);
+}
