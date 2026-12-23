@@ -93,6 +93,34 @@ impl Doc {
 const TWO: &str = "First paragraph of the text.\n\nSecond paragraph of the text.\n";
 
 #[test]
+fn more_blank_lines_between_paragraphs_change_nothing() {
+    let Some(d) = open("blank", TWO) else { return };
+    // the two Enters that begin a new paragraph: the first is an edit of the paragraph's span
+    let r = d.insert("First paragraph of the text.", "\n");
+    assert_eq!(r.routed, "fast", "{:?}", r.reasons);
+    let r = d.insert("First paragraph of the text.\n", "\n");
+    assert_eq!(r.reasons, ["unchanged"]);
+    let (pass, _) = d.s.wait_for(Duration::from_millis(1500), |e| {
+        matches!(
+            e,
+            Event::LayoutUpdate { .. } | Event::BackgroundScheduled { .. }
+        )
+    });
+    assert!(pass.is_none(), "{pass:?}");
+    // the paragraph typed there is live at once
+    let r = d.insert("First paragraph of the text.\n\n", "New");
+    assert_eq!((r.routed.as_str(), r.outcome.added.len()), ("fast", 1));
+    assert_eq!(d.update(r.edit_id).0, "ok");
+    d.settled();
+    // blank lines go as they come, except the last one, which joins the paragraphs
+    assert_eq!(d.insert("New\n", "\n").reasons, ["unchanged"]);
+    let end = d.s.document_text("main.tex").unwrap().find("New").unwrap() + 3;
+    assert_eq!(d.edit(end + 1, end + 2, "").reasons, ["unchanged"]);
+    let r = d.edit(end + 1, end + 2, "");
+    assert_eq!(r.outcome.removed.len(), 1, "{:?}", r.outcome);
+}
+
+#[test]
 fn an_environment_being_typed_keeps_the_units_after_it() {
     let Some(d) = open("env", TWO) else { return };
     // hold the passes: what is live must come from the layout before the environment

@@ -99,7 +99,7 @@ impl Session {
             crate::eligibility::setup_statements(&crate::eligibility::strip_comments(text))
                 .is_some()
         };
-        let (mut outcome, setup_span) = {
+        let (mut outcome, setup_span, blank_lines) = {
             let mut files = self.shared.files.lock();
             let fb = files
                 .get_mut(rel_path)
@@ -119,13 +119,14 @@ impl Session {
                     && edit.start_byte <= sp.range.end
                     && is_setup(&fb.text[sp.range.clone()])
             });
+            let blank_lines = fb.only_blank_lines(&edit);
             let outcome = fb.apply(&edit, &mut self.shared.ids.lock(), rev);
             let now_setup = outcome
                 .touched
                 .iter()
                 .chain(outcome.added.iter())
                 .any(|id| fb.span_text(*id).map(is_setup).unwrap_or(false));
-            (outcome, was_setup || now_setup)
+            (outcome, was_setup || now_setup, blank_lines)
         };
         if setup_span || self.shared.preamble_inputs.lock().contains(rel_path) {
             outcome.preamble_changed = true;
@@ -142,6 +143,17 @@ impl Session {
             });
         }
         let t_seg = t_start.elapsed();
+        if blank_lines && outcome.touched.is_empty() && outcome.added.is_empty() {
+            // the second Enter of a new paragraph: the pages stay as they are
+            return Ok(EditResult {
+                edit_id,
+                source_revision: rev,
+                outcome,
+                routed: "background".into(),
+                reasons: vec!["unchanged".into()],
+                host_us: [t_seg.as_micros() as u64, 0, 0],
+            });
+        }
         // a new \input/\include line: load the file so its paragraphs get spans (and contexts
         // from the next pass)
         if outcome
