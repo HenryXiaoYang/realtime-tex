@@ -2,6 +2,8 @@
 //! have rows, the base font must be the one outside the group, and tabularx must be eligible.
 //! Skipped without lualatex.
 
+mod common;
+
 use rtex_core::capture::run_capture_with;
 use rtex_core::eligibility::{classify_source, Policy, UnitShape};
 use rtex_core::texlive::TexLive;
@@ -114,4 +116,31 @@ fn float_package_floats_capture_without_errors() {
     let log = std::fs::read_to_string(&cap.log).unwrap();
     assert!(!log.contains("Unknown float option"), "{log}");
     assert!(cap.exit_ok, "{log}");
+}
+
+/// `\begingroup\small` above several paragraphs: their live compiles start from the font and color
+/// of that group. A paragraph with a group of its own starts from the ones outside.
+#[test]
+fn paragraphs_in_a_group_begun_above_them_have_its_font_and_color() {
+    let doc = "\\documentclass{article}\n\\usepackage{xcolor}\n\\begin{document}\n\
+        {\\Large A title\\par}\nText under a title of its own group.\n\n\
+        \\begingroup\\small\\color{red}\n\nThe first small paragraph.\n\n\
+        {\\em Emphasised} words in a small one.\n\n\
+        Red words \\color{blue}then blue ones.\n\n\
+        {\\Large A title\\par}\nText under a title in the small group.\n\n\
+        \\endgroup\n\nThe last paragraph.\n\\end{document}\n";
+    let Some(units) = common::units("group-around", &[("main.tex", doc)], &["xcolor.sty"]) else {
+        return;
+    };
+    assert!(
+        units.len() == 6 && units.iter().all(|u| matches!(u.verdict, Some(Ok(())))),
+        "{units:?}"
+    );
+    let starts: Vec<&str> = units
+        .iter()
+        .map(|u| u.color.as_deref().unwrap_or_default().split(" rg").next())
+        .map(Option::unwrap_or_default)
+        .collect();
+    let (black, red, blue) = ("0 g 0 G", "1 0 0", "0 0 1");
+    assert_eq!(starts, [black, red, red, red, blue, black]);
 }

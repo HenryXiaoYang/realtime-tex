@@ -316,7 +316,17 @@ local function unit_close()
   if next(adv) then u.advanced = adv end
   tex.setattribute("global", C.attr_unit, UNSET)
   C.cur = nil
-  if C.outer and tex.currentgrouplevel == C.outer.level then C.outer = snapshot_outer() end
+  if C.outer and tex.currentgrouplevel == C.outer.level then
+    C.outer = snapshot_outer()
+  elseif C.outer and u.kind == "par" then
+    -- a group is still open. {\Large Title\par} opened it itself; \begingroup\small lines above
+    -- opened it for many paragraphs, whose state is then its state and not C.outer: the host, which
+    -- has the source, tells them apart (group_open_around in layout/install.rs). The state is the
+    -- one the paragraph started with, or the one now when it started in a group of its own.
+    local at = C.started
+    u.group = at.level == tex.currentgrouplevel and { nfss = at.nfss, color = at.color }
+      or { nfss = nfss(), color = macro("current@color") }
+  end
 end
 
 -- A heading the class sets run-in (\paragraph, IEEEtran's \subsubsection): \@xsect leaves
@@ -338,6 +348,7 @@ function C.parbegin()
   if nest == 1 and not C.in_output then
     if not cur then
       cur = unit_open("par", nil, true)
+      C.started = { level = tex.currentgrouplevel, nfss = cur.nfss, color = cur.color }
       if outer then cur.nfss = outer.nfss; cur.color = outer.color end
     end
   end
