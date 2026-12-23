@@ -17,3 +17,28 @@ fn a_tie_in_a_citation_label_is_live() {
     };
     assert!(matches!(units[0].verdict, Some(Ok(()))), "{units:?}");
 }
+
+/// Two authors are often `Ferrara \&\ Doe`, and names have accents (failed on TeX Live 2022).
+#[test]
+fn a_control_symbol_in_a_citation_label_is_live() {
+    let main = r#"\documentclass{article}
+\usepackage{natbib}
+\begin{document}
+As \citet{b} and \citet{c} found.
+
+\begin{thebibliography}{9}
+\bibitem[Ferrara \&\ Doe(2021)]{b} B.
+\bibitem[M\"uller\,\{x\}(2020)]{c} C.
+\end{thebibliography}
+\end{document}
+"#;
+    let aux = r#"\relax
+\bibcite{b}{{1}{2021}{{Ferrara \&\ Doe}}{{}}}
+\bibcite{c}{{2}{2020}{{M\"uller\,\{x\}}}{{}}}
+"#;
+    let files = [("main.tex", main), ("main.aux", aux)];
+    let Some(units) = common::units("cite-symbol", &files, &[]) else {
+        return;
+    };
+    assert!(matches!(units[0].verdict, Some(Ok(()))), "{units:?}");
+}
