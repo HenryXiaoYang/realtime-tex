@@ -5,7 +5,7 @@ use super::events::*;
 use super::state::*;
 use crate::document::{FileBuf, ParaId, Revision};
 use crate::eligibility::{
-    check_engine_unit, classify_source, classify_source_with, runs_into_title, UnitShape,
+    check_engine_unit, classify_source, classify_source_with, runs_into_title, Policy, UnitShape,
 };
 use crate::layout::{LayoutStore, SnapshotSpan};
 use std::collections::BTreeMap;
@@ -122,12 +122,6 @@ pub(super) fn deliver_layout(
         message,
         context: None,
     }));
-    match compile {
-        // the state the live engine starts units from no longer comes from text that crashed it
-        CompileStatus::Ok if !restored => s.live.lock().on_clean_pass(rev),
-        CompileStatus::CompiledWithErrors { .. } => s.live.lock().on_unclean_pass(),
-        _ => {}
-    }
     if compile == CompileStatus::Failed {
         if restored {
             log::info!("not restoring the saved layout: its log reports no pages");
@@ -136,105 +130,43 @@ pub(super) fn deliver_layout(
         send_no_pages(s, t0, rev, passes, diagnostics, compile);
         return false;
     }
-    let (changed, versions, placements, eligible, eligible_strict, pdf) = {
-        // lock order everywhere: files, then layout, then policy (apply_edit holds the first two
-        // together)
-        let files = s.files.lock();
-        let mut layout = s.layout.lock();
-        let installed = if restored {
-            // into a scratch store, swapped in only when all of it installed: a damaged save
-            // must leave the session as a normal start does, with nothing half-installed
-            let mut scratch = LayoutStore::default();
-            let r = install(&mut scratch, cap, spans, rev, true);
-            if r.is_ok() {
-                *layout = scratch;
-            }
-            r
-        } else {
-            install(&mut layout, cap, spans, rev, false)
-        };
-        let changed = match installed {
-            Ok(c) => {
-                if !restored {
-                    s.first_pass_done.store(true, Ordering::SeqCst);
-                }
-                if restored {
-                    // open linked the saved PDF here; copying it onto its own link would
-                    // truncate it
-                    layout.pdf = Some(s.cfg.build_dir.join("bg").join("layout-1.pdf"));
-                } else {
-                    publish_layout_pdf(s, cap, &mut layout);
-                }
-                c
-            }
-            Err(e) => {
-                drop(layout);
-                drop(files);
-                if restored {
-                    log::info!("not restoring the saved layout: {e:#}");
-                    return false;
-                }
-                layout_failed(s, t0, rev, format!("install layout: {e}"));
-                return false;
-            }
-        };
-        let versions = Versions {
-            source_revision: s.source_revision.load(Ordering::SeqCst),
-            context_revision: layout.context_revision,
-            engine_generation: s.engine_generation.load(Ordering::SeqCst),
-            layout_version: layout.layout_version,
-        };
-        let (mut placements, mut eligible, mut eligible_strict) =
-            placements_and_eligibility(s, &layout, &files);
-        drop(files);
-        placements.sort_by_key(|p| p.par_id);
-        eligible.sort();
-        eligible_strict.sort();
-        (
-            changed,
-            versions,
-            placements,
-            eligible,
-            eligible_strict,
-            layout.pdf.clone(),
-        )
-    };
-    warm_engine(
-        s,
-        if restored {
-            s.source_revision.load(Ordering::SeqCst)
-        } else {
-            rev
-        },
-        &eligible_strict,
-    );
-    // borrowed contexts, live rows and placements are superseded by the new placements, and
-    // facts tagged with an older layout no longer apply
-    s.live.lock().on_new_layout(versions.layout_version);
-    let convergence = if restored {
-        Convergence::Converging {
-            pass: 0,
-            reasons: vec![RESTORED_REASON.into()],
+    // Reading the pass and classifying its units takes tens of ms on a long document: done on a
+    // store of its own and a copy of the files, so a keystroke waits for neither. Only this
+    // thread writes the layout, so `next` still follows it at the swap.
+    let mut next = s.layout.lock().successor();
+    let changed = match install(&mut next, cap, spans, rev, restored) {
+        Ok(changed) => changed,
+        Err(e) if restored => {
+            log::info!("not restoring the saved layout: {e:#}");
+            return false;
         }
+        Err(e) => {
+            layout_failed(s, t0, rev, format!("install layout: {e}"));
+            return false;
+        }
+    };
+    if restored {
+        // open linked the saved PDF here; copying it onto its own link would truncate it
+        next.pdf = Some(s.cfg.build_dir.join("bg").join("layout-1.pdf"));
     } else {
-        convergence_of(s, rev, passes, aux_stable, provisional, errors)
-    };
-    *s.convergence.lock() = Some(convergence.clone());
-    let pages_changed: Vec<PageUpdate> = {
-        let layout = s.layout.lock();
-        changed
-            .iter()
-            .filter_map(|n| {
-                layout.pages.get(n).map(|dl| PageUpdate {
-                    page: *n,
-                    exact: dl.is_exact(),
-                    hash: layout.page_hashes[n],
-                    dl: dl.clone(),
-                })
+        s.first_pass_done.store(true, Ordering::SeqCst);
+        publish_layout_pdf(s, cap, &mut next);
+    }
+    let pages_changed: Vec<PageUpdate> = changed
+        .iter()
+        .filter_map(|n| {
+            next.pages.get(n).map(|dl| PageUpdate {
+                page: *n,
+                exact: dl.is_exact(),
+                hash: next.page_hashes[n],
+                dl: (**dl).clone(),
             })
-            .collect()
-    };
-    let pages_total = cap.json.pages;
+        })
+        .collect();
+    // the fallback is named whenever the layout has a degraded page, changed in this
+    // layout or not: a host that keeps one PDF per layout needs the current file
+    let any_degraded = next.pages.values().any(|dl| !dl.is_exact());
+    let pdf_fallback = next.pdf.clone().filter(|_| any_degraded);
     // also when empty: the set replaces the previous pass's, so fixed errors go away
     if send_diagnostics {
         s.events
@@ -244,12 +176,65 @@ pub(super) fn deliver_layout(
             })
             .ok();
     }
-    // the fallback is named whenever the layout has a degraded page, changed in this
-    // layout or not: a host that keeps one PDF per layout needs the current file
-    let any_degraded = {
-        let layout = s.layout.lock();
-        layout.pages.values().any(|dl| !dl.is_exact())
+    // a preamble edit changes the policy after the text: the generation says when it is done
+    let source_state = || {
+        (
+            s.source_revision.load(Ordering::SeqCst),
+            s.engine_generation.load(Ordering::SeqCst),
+        )
     };
+    let classified = (0..3).find_map(|_| {
+        let (at, files, policy) = {
+            let files = s.files.lock();
+            (source_state(), files.clone(), s.policy.lock().clone())
+        };
+        let units = placements_and_eligibility(&next, &files, &policy);
+        #[cfg(test)]
+        super::install_race::before_swap(s);
+        (source_state() == at).then_some((at, units))
+    });
+
+    // lock order everywhere: files, then layout, then policy or live. Held from here until the
+    // event is sent: an edit is either in this layout's `convergence` (the host keeps its live
+    // result) or its result comes after the event.
+    let files = s.files.lock();
+    let (placements, eligible, eligible_strict) = match classified {
+        Some((at, units)) if at == source_state() => units,
+        // typed on all the while
+        _ => {
+            let policy = s.policy.lock().clone();
+            placements_and_eligibility(&next, &files, &policy)
+        }
+    };
+    let versions = Versions {
+        source_revision: s.source_revision.load(Ordering::SeqCst),
+        context_revision: next.context_revision,
+        engine_generation: s.engine_generation.load(Ordering::SeqCst),
+        layout_version: next.layout_version,
+    };
+    let mut layout = s.layout.lock();
+    let old = std::mem::replace(&mut *layout, next);
+    {
+        let mut live = s.live.lock();
+        match compile {
+            // the state the live engine starts units from no longer comes from text that crashed it
+            CompileStatus::Ok if !restored => live.on_clean_pass(rev),
+            CompileStatus::CompiledWithErrors { .. } => live.on_unclean_pass(),
+            _ => {}
+        }
+        // borrowed contexts, live rows and placements are superseded by the new placements, and
+        // facts tagged with an older layout no longer apply
+        live.on_new_layout(versions.layout_version);
+    }
+    let convergence = if restored {
+        Convergence::Converging {
+            pass: 0,
+            reasons: vec![RESTORED_REASON.into()],
+        }
+    } else {
+        convergence_of(s, rev, passes, aux_stable, provisional, errors)
+    };
+    *s.convergence.lock() = Some(convergence.clone());
     s.events
         .send(Event::LayoutUpdate {
             versions,
@@ -257,14 +242,26 @@ pub(super) fn deliver_layout(
             convergence: convergence.clone(),
             passes,
             pages_changed,
-            pages_total,
+            pages_total: cap.json.pages,
             placements,
             eligible_paragraphs: eligible,
-            pdf_fallback: if any_degraded { pdf } else { None },
+            pdf_fallback,
             restored,
             wall_ms: t0.elapsed().as_millis() as u64,
         })
         .ok();
+    drop(layout);
+    drop(files);
+    drop(old);
+    warm_engine(
+        s,
+        if restored {
+            s.source_revision.load(Ordering::SeqCst)
+        } else {
+            rev
+        },
+        &eligible_strict,
+    );
     if matches!(convergence, Convergence::Stale { .. }) {
         s.bg_signal.0.send(BgCmd::Pass).ok();
     }
@@ -395,15 +392,14 @@ fn publish_layout_pdf(s: &Shared, cap: &crate::capture::CaptureResult, layout: &
 /// Where every mapped unit sits, which units may take the live path, and which of those the
 /// allow-list knows in full (safe to compile unprobed).
 fn placements_and_eligibility(
-    s: &Shared,
     layout: &LayoutStore,
     files: &BTreeMap<String, FileBuf>,
+    policy: &Policy,
 ) -> (Vec<ParagraphPlacement>, Vec<ParaId>, Vec<ParaId>) {
     let mut placements = Vec::new();
     let mut eligible = Vec::new();
     // units whose vocabulary the allow-list fully knows (safe to compile unprobed)
     let mut eligible_strict: Vec<ParaId> = Vec::new();
-    let policy = s.policy.lock().clone();
     for (id, idx) in &layout.by_span {
         let eu = &layout.units[*idx];
         let c = &eu.captured;
@@ -432,7 +428,7 @@ fn placements_and_eligibility(
             .unwrap_or(false)
             && span_text
                 .map(|text| {
-                    let (shape, _) = classify_source(text, &policy);
+                    let (shape, _) = classify_source(text, policy);
                     match (&shape, c.kind.as_str()) {
                         (UnitShape::Par, "par") => true,
                         (UnitShape::Env(n), "env") => Some(n.as_str()) == c.name.as_deref(),
@@ -457,13 +453,16 @@ fn placements_and_eligibility(
         {
             eligible.push(*id);
             let strict_ok = span_text
-                .map(|text| classify_source_with(text, &policy, false).1.is_empty())
+                .map(|text| classify_source_with(text, policy, false).1.is_empty())
                 .unwrap_or(false);
             if strict_ok {
                 eligible_strict.push(*id);
             }
         }
     }
+    placements.sort_by_key(|p| p.par_id);
+    eligible.sort();
+    eligible_strict.sort();
     (placements, eligible, eligible_strict)
 }
 

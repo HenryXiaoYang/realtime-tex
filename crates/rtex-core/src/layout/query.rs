@@ -66,7 +66,7 @@ impl LayoutStore {
         pnos.dedup();
         let pages: Vec<(i64, &DisplayList)> = pnos
             .iter()
-            .filter_map(|p| self.pages.get(p).map(|d| (*p, d)))
+            .filter_map(|p| self.pages.get(p).map(|d| (*p, &**d)))
             .collect();
         if pages.len() != pnos.len() {
             return Err("page display lists not available".into());
@@ -276,7 +276,7 @@ mod placement_tests {
             page_height: Some(height),
             ..DisplayList::default()
         };
-        s.pages.insert(page, dl);
+        s.pages.insert(page, dl.into());
         s
     }
 

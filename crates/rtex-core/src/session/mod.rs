@@ -31,6 +31,8 @@ mod engine_results;
 mod engine_server;
 mod events;
 mod export;
+#[cfg(test)]
+mod install_race;
 mod live;
 mod pass_deliver;
 mod pass_standby;

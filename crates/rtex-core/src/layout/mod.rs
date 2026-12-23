@@ -178,7 +178,8 @@ pub struct LayoutStore {
     pub by_span: HashMap<ParaId, usize>,
     /// Spans that are only a part of a captured paragraph (`splits_paragraph`).
     split_spans: HashSet<ParaId>,
-    pub pages: BTreeMap<i64, DisplayList>,
+    /// Shared with the store being built for the next layout (`successor`).
+    pub pages: BTreeMap<i64, Arc<DisplayList>>,
     pub page_hashes: BTreeMap<i64, u64>,
     pub snapshot_spans: Vec<SnapshotSpan>,
     /// Span id → index into `snapshot_spans`.

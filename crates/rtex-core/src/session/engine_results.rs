@@ -243,18 +243,23 @@ fn place_and_send(
         dl.images = cr.images.clone();
     }
     let rows: Vec<(i64, i64)> = dl.lines.iter().map(|l| (l.x, l.y)).collect();
-    let (fragments, mut stale) = place_rows(s, &req, &rows);
+    // held until the update is sent: a layout installed in between would come first, and the
+    // host would draw rows placed on the layout before it
+    let layout = s.layout.lock();
+    let (fragments, mut stale) = place_rows(s, &layout, &req, &rows);
     // a placement that lands off its page is a bad guess (a borrowed anchor on another page,
     // a unit grown past the page bottom, rows extrapolated above the top): drop it so the unit
     // waits for the pass instead of drawing its rows, pictures and all, at the page edge or
     // past it (two graphs, a plot pinned to the page top)
-    if !fragments.is_empty() && !s.layout.lock().fragments_on_page(&fragments) {
+    if !fragments.is_empty() && !layout.fragments_on_page(&fragments) {
+        drop(layout);
         demote_span(s, &req, "the placement would fall off its page");
         return;
     }
     // a box the host cannot place (no placement for the unit, no neighbour to place it
     // against) is not a live result: the unit waits for the pass
     if fragments.is_empty() && !dl.lines.is_empty() {
+        drop(layout);
         demote_span(s, &req, "no placement for the unit's rows");
         return;
     }
@@ -282,9 +287,7 @@ fn place_and_send(
     // counters: a unit that now advances other counters, or to other values, than the layout
     // saw (an added equation, item, footnote or \stepcounter) renumbers what follows: pass
     let counters_changed = {
-        let expected = s
-            .layout
-            .lock()
+        let expected = layout
             .unit(req.par_id)
             .map(|u| u.advanced())
             .unwrap_or_default();
@@ -322,6 +325,7 @@ fn place_and_send(
             timing,
         })
         .ok();
+    drop(layout);
     note_fast_budget(s, &req, total_us);
 }
 
@@ -383,8 +387,12 @@ fn debug_result_line(
 
 /// Where the unit's rows go: the layout's placement of the unit, or, for a unit on a borrowed
 /// context, a placement derived from its anchor (then stale until the next layout).
-fn place_rows(s: &Shared, req: &FastRequest, rows: &[(i64, i64)]) -> (Vec<Fragment>, bool) {
-    let layout = s.layout.lock();
+fn place_rows(
+    s: &Shared,
+    layout: &LayoutStore,
+    req: &FastRequest,
+    rows: &[(i64, i64)],
+) -> (Vec<Fragment>, bool) {
     match layout.fragments(req.par_id, rows) {
         Some(x) => x,
         None => {

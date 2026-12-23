@@ -94,13 +94,15 @@ impl Session {
         let rel_path = key.as_str();
         let t_start = Instant::now();
         let edit_id = self.shared.edit_counter.fetch_add(1, Ordering::SeqCst) + 1;
-        let rev = self.shared.source_revision.fetch_add(1, Ordering::SeqCst) + 1;
+        let rev;
         let is_setup = |text: &str| {
             crate::eligibility::setup_statements(&crate::eligibility::strip_comments(text))
                 .is_some()
         };
         let (mut outcome, setup_span, blank_lines, break_moved) = {
             let mut files = self.shared.files.lock();
+            // under the lock: whoever holds it sees no revision whose text is still to come
+            rev = self.shared.source_revision.fetch_add(1, Ordering::SeqCst) + 1;
             let fb = files
                 .get_mut(rel_path)
                 .ok_or_else(|| anyhow!("unknown file {rel_path}"))?;
