@@ -21,6 +21,10 @@ use std::time::Instant;
 pub(super) enum ProbeVerdict {
     /// The snapshot text reproduced the layout's rows: edits of the unit go live.
     Verified,
+    /// The same rows, but from a text with a TeX error (a command the author was still typing).
+    /// Only a compile without errors goes live: the error may be a command the pass knows and
+    /// the engine does not, whose effect (a colour) the rows do not show.
+    Recovered,
     /// Rows differed, the compile failed, or there was nothing to compare (why).
     Mismatch(String),
     /// The compile changed the meaning of a control sequence it mentions (names).
@@ -50,7 +54,8 @@ pub(super) struct FastRequest {
     pub(super) context_stale: bool,
     pub(super) expected_rows: i64,
     /// Probe mode: the unit must be proven first (its snapshot text, fetched from the layout
-    /// current when the engine thread gets to it, compiled and compared with that layout).
+    /// current when the engine thread gets to it, compiled and compared with that layout). Still
+    /// set when the compile is sent: it was proven on a text with an error (`Recovered`).
     pub(super) probe: bool,
     /// The unit was let through unproven because every picture in it comes from the cache
     /// (its only vocabulary beyond the allow-list): a result that drew a picture after all is

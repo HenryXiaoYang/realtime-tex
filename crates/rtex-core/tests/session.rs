@@ -2044,3 +2044,71 @@ fn a_crashing_warm_up_does_not_restart_the_engine_in_a_loop() {
     assert!(starts <= 2, "the engine restarted {starts} times");
     s.close();
 }
+
+/// Probe mode: a pass that ran while a command was half typed typeset a text with a TeX error.
+/// The unit is proven by its rows all the same, so the edit that completes the command is live;
+/// one that leaves an error waits for the pass, and so does a unit whose rows differ.
+#[test]
+fn a_probe_on_a_text_with_a_tex_error_compares_the_rows() {
+    if rtex_core::texlive::TexLive::discover().is_err() {
+        eprintln!("SKIP: no lualatex");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("rtex-session-{}-probe-err", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    // \hbox is not on the allow-list, so every paragraph needs the probe;
+    // \word and \tint are defined where rtex does not look: the pass knows them, the engine not
+    let main = "\\documentclass{article}\n\\usepackage{color}\n\\begin{document}\n\
+        \\expandafter\\gdef\\csname word\\endcsname{pass}\\expandafter\\gdef\\csname \
+        tint\\endcsname{\\color{red}}Definitions in a paragraph.\n\n\
+        Typed: \\hbox{boxed} text and \\undefinedhere{} at its end.\n\n\
+        Words: \\hbox{boxed} text and \\word{} at its end.\n\n\
+        Tint: \\hbox{boxed} text {\\tint red} at its end.\n\\end{document}\n";
+    std::fs::write(project.join("main.tex"), main).unwrap();
+    let mut cfg = SessionConfig::new(&project, "main.tex");
+    cfg.build_dir = root.join("build");
+    cfg.debounce = Duration::from_secs(60);
+    let s = Session::open(cfg).unwrap();
+    wait_layout(&s);
+    let edit = |from: &str, to: &str| {
+        let at = s.document_text("main.tex").unwrap().find(from).unwrap();
+        let r = s
+            .apply_edit(
+                "main.tex",
+                Edit {
+                    start_byte: at,
+                    end_byte: at + from.len(),
+                    text: to.into(),
+                },
+            )
+            .unwrap();
+        assert_eq!(r.routed, "fast", "{:?}", r.reasons);
+        let (ev, _) = wait(&s, 60, |e| {
+            matches!(e, Event::ParagraphUpdate { edit_id, .. }
+                | Event::BackgroundScheduled { edit_id, .. } if *edit_id == r.edit_id)
+        });
+        match ev {
+            Some(Event::ParagraphUpdate { status, .. }) => status,
+            Some(Event::BackgroundScheduled { reasons, .. }) => reasons.join("; "),
+            other => panic!("no result: {other:?}"),
+        }
+    };
+    // the error is still there: nothing says that the pass would report it too
+    let still = edit("Typed:", "Typed: x");
+    assert!(still.starts_with("unverified: a TeX error"), "{still}");
+    assert_eq!(edit("\\undefinedhere{}", "sums"), "ok");
+    // the rows differ, so not even an edit that removes the command is live
+    let words = edit("\\word{}", "sums");
+    assert!(
+        words.starts_with("unverified: probe compile failed"),
+        "{words}"
+    );
+    // the rows agree and the colour, which they do not hold, does not: only without the command
+    let tint = edit("Tint:", "Tint: x");
+    assert!(tint.starts_with("unverified: a TeX error"), "{tint}");
+    assert_eq!(edit("{\\tint red}", "red"), "ok");
+    s.close();
+    let _ = std::fs::remove_dir_all(&root);
+}
