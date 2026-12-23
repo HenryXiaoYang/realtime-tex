@@ -107,12 +107,17 @@ impl FastServer {
             format!(
                 concat!(
                     "{}\n\\input{{{}}}\n\\newbox\\rtexbox\\newcount\\rtexcontinue\\rtexcontinue=1 \\edef\\rtexcountnum{{\\number\\allocationnumber}}\\newcatcodetable\\rtexcct{{\\makeatletter\\savecatcodetable\\rtexcct}}\n\\begin{{document}}\n",
+                    // babel's shorthands are active characters from here on (`"` in German): the
+                    // driver's own lines are read without them
+                    "\\edef\\rtexdoccct{{\\the\\catcodetable}}\\catcodetable\\rtexcct\n",
                     // server-only shortcuts (tex/latex/rtex-serve-patches.tex): marks, math font memo, graphics probes
-                    "\\input{{rtex-serve-patches}}\n",
+                    // (it ends with \makeatother)
+                    "\\input{{rtex-serve-patches}}\\makeatletter\n",
                     "\\directlua{{rtex_serve = dofile(kpse.find_file(\"rtex-serve.lua\", \"lua\") or \"rtex-serve.lua\") rtex_serve.init(\\number\\rtexbox, \\rtexcountnum, \\number\\rtexcct)}}\n",
                     // image resource index -> file mapping for IMAGE display-list items
-                    "\\makeatletter\\IfPackageLoadedTF{{graphicx}}{{\\AddToHook{{cmd/Gin@setfile/after}}{{\\directlua{{rtex_serve.image(\"\\luaescapestring{{\\Gin@base\\Gin@ext}}\",\"\\luaescapestring{{\\Gin@page}}\",\\number\\lastsavedimageresourcepages)}}}}}}{{}}\\makeatother\n",
-                    "\\loop\\rtexstep\\ifnum\\rtexcontinue>0 \\repeat\n\\end{{document}}\n"
+                    "\\IfPackageLoadedTF{{graphicx}}{{\\AddToHook{{cmd/Gin@setfile/after}}{{\\directlua{{rtex_serve.image(\"\\luaescapestring{{\\Gin@base\\Gin@ext}}\",\"\\luaescapestring{{\\Gin@page}}\",\\number\\lastsavedimageresourcepages)}}}}}}{{}}\n",
+                    "\\def\\rtexmain{{\\loop\\rtexstep\\ifnum\\rtexcontinue>0 \\repeat}}\n",
+                    "\\catcodetable\\rtexdoccct\\rtexmain\n\\end{{document}}\n"
                 ),
                 crate::texlive::INPUT_PATH_HOOK,
                 crate::paths::tex(&preamble_file)
