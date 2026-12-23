@@ -585,6 +585,7 @@ fn run_in_headings_from_the_capture() {
     assert_eq!(p.segment_rules().run_in, ["paragraph", "subparagraph"]);
     for own in [
         "\\renewcommand\\subsection{\\@startsection{subsection}{2}{\\z@}{2ex}{1ex}{\\bfseries}}",
+        "\\let\\subsection\\mysubsection",
         "\\titleformat*{\\subsection}{\\bfseries}\\renewcommand{\\subsubsectionmark}[1]{}",
     ] {
         let own = Policy::from_preamble(&format!("\\documentclass{{amsart}}\n{own}"), &[], &[]);
