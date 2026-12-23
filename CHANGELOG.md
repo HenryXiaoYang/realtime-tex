@@ -41,6 +41,8 @@
 - Typing a command at the end of a formula or list item, before its argument was there (`\frac`
   before `\end{equation}`), could stop the live engine. It now gives a TeX error and live editing
   goes on.
+- Documents in which a character is active from `\begin{document}` on (`"` with babel's `german`)
+  never updated live, because the live engine did not start.
 - Edits that needlessly waited for the full compile are live:
   - text after an environment that an argument only stores
     (`\addtocontents{toc}{\protect\begin{..}}`), which was read as open up to its `\end`;
