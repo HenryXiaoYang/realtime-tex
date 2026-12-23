@@ -81,7 +81,8 @@ it. While the document is typeset, it records, for every unit:
 It also runs `biber` or `bibtex` and `makeindex` (or the program imakeidx asks for) when the
 document needs them. The pass repeats until the auxiliary files stop changing, which is what
 makes cross-references and the table of contents settle. That usually takes one or two runs,
-and at most five. See [Convergence](#convergence) below.
+and at most five. When you edit meanwhile, it stops after the current run and starts again from
+the new text and the auxiliary files so far. See [Convergence](#convergence) below.
 
 ## What happens on a keystroke
 
@@ -210,7 +211,7 @@ Every layout update says how final it is:
 | `Converged` | The auxiliary files stopped changing, nothing asked for a rerun, there were no errors, and you have not typed since the snapshot. This is what a clean LuaLaTeX build would produce. |
 | `Converging` | Another pass is needed and is already running. A layout restored from the previous session is `Converging` with `pass: 0` (and `restored: true`) until the first pass lands. |
 | `PassLimitReached` | Five passes did not settle (or a bibliography tool is missing). This is never reported as converged. |
-| `Stale` | You edited while the pass ran; another pass is already scheduled. |
+| `Stale` | You edited while the pass ran; another pass is already scheduled. References and the table of contents may not have settled yet. |
 
 Separately, the compile status is `Ok`, `CompiledWithErrors` (pages were produced but the log
 has errors: the layout is partial), or `Failed` (no pages; the previous layout stays).

@@ -111,7 +111,7 @@ pub fn run_pass_with(
             bib,
         },
         &mut runner,
-        &mut |_, _| {},
+        &mut |_, _| true,
     )
 }
 
@@ -130,10 +130,11 @@ pub struct PassPlan<'a> {
 /// `run_pass_with` with the single pass supplied by `runner` (a fresh lualatex, or a standby
 /// `WarmEngine` that already holds the preamble). Each pass may run in its own directory
 /// (`CaptureResult::out_dir`); `aux_dir` holds the aux family the first pass starts from.
+/// `on_pass` sees every pass that another one follows; false ends the run there, not stable.
 pub fn run_pass_with_runner(
     plan: PassPlan,
     runner: &mut dyn FnMut(u32) -> Result<CaptureResult>,
-    on_pass: &mut dyn FnMut(&CaptureResult, u32),
+    on_pass: &mut dyn FnMut(&CaptureResult, u32) -> bool,
 ) -> Result<PassOutcome> {
     let PassPlan {
         tl,
@@ -232,13 +233,11 @@ pub fn run_pass_with_runner(
         // part of the signature
         let rerun = log_requests_rerun(&cap.log, bib_ran_on.is_some()) || sig_after != sig_before;
         sig_before = sig_after;
-        if rerun && passes < max_passes {
-            // another pass follows: the caller may show this one meanwhile
-            on_pass(&cap, passes);
-        }
+        // another pass follows: the caller may show this one meanwhile
+        let go_on = rerun && passes < max_passes && on_pass(&cap, passes);
         last = Some(cap);
-        if !rerun {
-            stable = true;
+        stable = !rerun;
+        if !go_on {
             break;
         }
     }

@@ -148,6 +148,11 @@ pub(super) fn run_background_pass_inner(s: &Shared) {
     let spans_for_provisional = spans.clone();
     let mut pass_started = Instant::now();
     let mut on_pass = |cap: &crate::capture::CaptureResult, pass: u32| {
+        // edited since: settling the old text would only delay the run of the new one, which
+        // starts from this pass's aux files; this pass is delivered as `Stale`
+        if s.source_revision.load(Ordering::SeqCst) > rev {
+            return false;
+        }
         // the host sees the provisional layout before the cache absorbs the pass's pictures
         // (a PDF round trip)
         if pass_started.elapsed() >= PROVISIONAL_LAYOUT_AFTER
@@ -169,6 +174,7 @@ pub(super) fn run_background_pass_inner(s: &Shared) {
         }
         absorb(cap);
         pass_started = Instant::now();
+        true
     };
     let result = if s.cfg.warm_background {
         // Every pass of the loop runs in a standby engine: the one prepared while the user
@@ -222,7 +228,9 @@ pub(super) fn run_background_pass_inner(s: &Shared) {
     };
     absorb(&outcome.capture);
     let outcome_cap = outcome.capture;
-    if deliver_layout(
+    // a run an edit ended early has references that are not settled: shown, not saved
+    let ended_early = !outcome.aux_stable && outcome.passes < s.cfg.max_passes;
+    let delivered = deliver_layout(
         s,
         t0,
         &outcome_cap,
@@ -234,7 +242,8 @@ pub(super) fn run_background_pass_inner(s: &Shared) {
         },
         spans,
         rev,
-    ) {
+    );
+    if delivered && !ended_early {
         save_restore(s, &outcome_cap, &texts, outcome.passes, false);
     }
 }
