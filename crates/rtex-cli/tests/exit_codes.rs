@@ -69,6 +69,16 @@ fn export_fails_when_the_document_does() {
     assert!(stdout.contains("status Failed"), "{stdout}");
     assert!(!out.exists());
 
+    // LaTeX stops after a page, which leaves an unreadable PDF: the good one stays
+    let out = root.join("ok.pdf");
+    let good = std::fs::read(&out).unwrap();
+    let body = "Text.\\newpage\\input{nosuchfile}";
+    let failed = export("stopped", "article", body, &out);
+    assert_eq!(failed.status.code(), Some(1), "{failed:?}");
+    let stdout = String::from_utf8_lossy(&failed.stdout);
+    assert!(stdout.contains("status Failed"), "{stdout}");
+    assert!(std::fs::read(&out).unwrap() == good);
+
     // LaTeX errors: the PDF is written all the same
     let out = root.join("errors.pdf");
     let errors = export("errors", "article", "A \\nosuchmacro here.", &out);
