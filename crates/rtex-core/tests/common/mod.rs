@@ -2,7 +2,7 @@
 //! the live engine and compare the result with the unit's rows on the pages.
 #![allow(dead_code)] // each test crate uses part of it
 
-use rtex_core::capture::run_capture;
+use rtex_core::capture::run_capture_with;
 use rtex_core::eligibility::{check_engine_unit, classify_source, runs_into_title, Policy, Reason};
 use rtex_core::engine::FastServer;
 use rtex_core::layout::LayoutStore;
@@ -48,9 +48,11 @@ pub fn units(name: &str, files: &[(&str, &str)], needs: &[&str]) -> Option<Vec<U
         std::fs::write(project.join(path), text).unwrap();
     }
     let main = std::fs::read_to_string(project.join("main.tex")).unwrap();
-    let cap = run_capture(&tl, &project, "main.tex", &root.join("cap"), true).unwrap();
     let preamble = rtex_core::split_preamble(&main).unwrap().0.to_string();
     let policy = Policy::from_preamble(&preamble, &[], &[]);
+    let envs = policy.unit_envs_env();
+    let out = root.join("cap");
+    let cap = run_capture_with(&tl, &project, "main.tex", &out, true, &envs, None).unwrap();
     let (store, files) = LayoutStore::offline(&cap, &project, "main.tex", &policy).unwrap();
     let mut srv =
         FastServer::spawn(&tl, &project, &root.join("serve"), &preamble, 1, None).unwrap();

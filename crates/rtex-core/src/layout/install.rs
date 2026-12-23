@@ -227,11 +227,15 @@ impl LayoutStore {
         }
         let mut merged_away: Vec<usize> = Vec::new();
         for (id, idxs) in idx_by_span.iter() {
-            if idxs.len() < 2 || !idxs.iter().all(|i| joinable(&self.units[*i].captured)) {
-                continue;
-            }
             let mut idxs = idxs.clone();
             idxs.sort();
+            // a run-in heading's unit ends with the list its text runs into; text that follows
+            // the list on the same line is in the heading's span
+            let runin = |i: usize| i == idxs[0] && self.units[i].captured.runin;
+            let mut each = idxs.iter();
+            if idxs.len() < 2 || !each.all(|&i| runin(i) || joinable(&self.units[i].captured)) {
+                continue;
+            }
             let (first, rest) = idxs.split_first().unwrap();
             let mut placements = Vec::new();
             let mut seqs = Vec::new();
