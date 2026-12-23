@@ -126,6 +126,8 @@ impl FastServer {
                 crate::paths::tex(work_dir)
             ))
             .arg(crate::paths::tex(&driver))
+            // rtex-serve.lua writes there; `status.output_directory` is new in LuaTeX 1.18
+            .env("RTEX_WORK_DIR", crate::paths::tex(work_dir))
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         transport.configure(&mut cmd);
