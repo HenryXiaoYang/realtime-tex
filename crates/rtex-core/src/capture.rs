@@ -146,6 +146,16 @@ pub struct CapturedUnit {
     pub abs_counters: BTreeMap<String, i64>,
 }
 
+impl CapturedParagraph {
+    /// How many lines the \parshape beside a wrapfig figure describes (0 elsewhere).
+    pub fn line_widths(&self) -> usize {
+        self.parshape
+            .as_ref()
+            .and_then(|s| s.as_array())
+            .map_or(0, Vec::len)
+    }
+}
+
 /// A paragraph as seen by `pre_linebreak_filter` in the instrumented run, with its context.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct CapturedParagraph {

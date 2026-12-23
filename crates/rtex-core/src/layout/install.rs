@@ -190,6 +190,13 @@ impl LayoutStore {
                 })
                 .or_else(|| u.seqs.first().and_then(|s| paras.get(s)))
                 .map(|p| (*p).clone());
+            let body = first_para.as_ref().filter(|_| u.kind == "par");
+            let mut others = u.seqs.iter().filter_map(|s| paras.get(s));
+            if others
+                .any(|p| p.nest == 1 && p.line_widths() > 1 && body.map(|b| b.seq) != Some(p.seq))
+            {
+                flags.insert("parshape".into(), 1);
+            }
             self.units.push(EngineUnit {
                 uid: u.uid,
                 captured: u.clone(),
@@ -254,6 +261,11 @@ impl LayoutStore {
                 placements.extend(u.captured.placements.iter().cloned());
                 seqs.extend(u.captured.seqs.iter().cloned());
                 members.extend(u.members.iter().cloned());
+                // (wrapfig begins the paragraph after its figure twice; its first line has the
+                // figure, which a live compile would not set)
+                if u.first_para.as_ref().is_some_and(|p| p.line_widths() > 1) {
+                    flags.insert("parshape".into(), 1);
+                }
                 for (k, v) in &u.flags {
                     *flags.entry(k.clone()).or_default() += v;
                 }

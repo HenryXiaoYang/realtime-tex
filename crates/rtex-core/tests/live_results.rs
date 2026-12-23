@@ -176,3 +176,37 @@ fn a_natbib_citation_is_live_with_babel_and_hyperref() {
         format!("\\usepackage[english]{{babel}}\n{HYPERREF}\\usepackage[numbers]{{natbib}}\n");
     a_citation_is_live("natbib", &packages);
 }
+
+/// `\\parshape` belongs to the paragraph that has it: not to one typed below it, and not to its
+/// own text once it is gone.
+#[test]
+fn a_shape_set_in_the_source_is_not_kept() {
+    let words = "ordinary words that fill the lines ".repeat(5);
+    let main = format!(
+        "\\documentclass{{article}}\n\\begin{{document}}\n\
+         \\parshape 2 0pt 3cm 0pt 3cm {words}\n\nLast one.\n\\end{{document}}\n"
+    );
+    let Some(d) = open("shape", &main) else {
+        return;
+    };
+    let lines = |id: u64| {
+        let seen = d.until(
+            "live result",
+            |e| matches!(e, Event::ParagraphUpdate { edit_id, .. } if *edit_id == id),
+        );
+        match seen.last() {
+            Some(Event::ParagraphUpdate { dl, .. }) => dl.lines.len(),
+            _ => unreachable!(),
+        }
+    };
+    let shaped = lines(d.type_before("ordinary", "more "));
+    assert!(shaped > 4, "{shaped}");
+    assert_eq!(lines(d.type_before("Last", &format!("{words}\n\n"))), 3);
+    let edit = Edit {
+        start_byte: main.find("\\parshape").unwrap(),
+        end_byte: main.find("ordinary").unwrap(),
+        text: String::new(),
+    };
+    let r = d.s.apply_edit("main.tex", edit).unwrap();
+    assert_eq!(lines(r.edit_id), 3);
+}

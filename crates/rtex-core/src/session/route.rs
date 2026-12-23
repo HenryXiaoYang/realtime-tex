@@ -353,6 +353,7 @@ impl Session {
         } else {
             String::new()
         });
+        json["parshape"] = serde_json::Value::Null;
         json["nobreak"] = serde_json::Value::Bool(after_heading);
         json["afterindent"] = serde_json::Value::Bool(false);
         json["noskipsec"] = serde_json::Value::Bool(false);
