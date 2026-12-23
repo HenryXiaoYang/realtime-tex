@@ -50,6 +50,7 @@ pub(super) fn engine_failed(
     srv: Option<&FastServer>,
 ) {
     let mut message = e.to_string();
+    let hung = message.starts_with(crate::engine::WATCHDOG);
     if let Some(dir) = debug_bundle(s, req, &message, wanted_gen, srv) {
         message = format!("{message} (debug bundle: {})", dir.display());
     }
@@ -87,9 +88,12 @@ pub(super) fn engine_failed(
         // stop warming until the preamble changes, or the restart's pass warms it again (#54)
         s.live.lock().warmup_failed = true;
     } else {
-        s.live
-            .lock()
-            .quarantine(req.par_id, req.span_hash, req.versions.source_revision);
+        s.live.lock().quarantine(
+            req.par_id,
+            req.span_hash,
+            req.versions.source_revision,
+            hung,
+        );
         s.events
             .send(Event::BackgroundScheduled {
                 par_id: Some(req.par_id),

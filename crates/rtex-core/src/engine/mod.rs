@@ -25,6 +25,9 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 use tex_log::*;
 
+/// How the error of a compile that hung begins.
+pub(crate) const WATCHDOG: &str = "engine watchdog";
+
 pub struct FastServer {
     child: Child,
     /// The request channel (the server's stdin on Unix, a named pipe on Windows).
@@ -255,10 +258,7 @@ impl FastServer {
             }
             Err(RecvTimeoutError::Timeout) => {
                 self.kill();
-                bail!(
-                    "engine watchdog: no response within {:?}; server killed",
-                    timeout
-                );
+                bail!("{WATCHDOG}: no response within {timeout:?}; server killed");
             }
         }
     }

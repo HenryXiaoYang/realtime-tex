@@ -9,15 +9,15 @@
 //! - **for one layout version** (tagged; other versions are ignored and dropped at the next
 //!   layout): a probe verdict, an over-budget mark, an internal error;
 //! - **until the preamble changes** (`on_preamble_change`): a leaked definition, a quarantine
-//!   after the unit hung or crashed the engine (lifted earlier once it is edited after a clean
-//!   pass, see `lift_quarantine_if_edited`), over-budget strikes.
+//!   after the unit hung or crashed the engine (lifted earlier once it is edited, see
+//!   `lift_quarantine_if_edited`), over-budget strikes.
 
 use super::state::*;
 use crate::document::{ParaId, Revision};
 use std::collections::{BTreeMap, HashMap};
 
 /// An over-budget mark that is not tied to a layout version: the unit hung or crashed the
-/// engine and stays on the full compile until it is edited after a clean pass (or, after
+/// engine and stays on the full compile until `lift_quarantine_if_edited` lets it go (or, after
 /// `MAX_CRASH_RETRIES` crashes in a row, until the preamble changes).
 pub(super) const QUARANTINED: u64 = u64::MAX;
 
@@ -32,12 +32,16 @@ pub(super) struct Crash {
     /// Hash of the text that did it.
     pub hash: u64,
     /// Crashes in a row: since the live engine last typeset the unit (or the preamble changed).
+    /// A crash of the retry (below) is not another one.
     pub count: u32,
     /// Source revision of the text that did it.
     pub revision: Revision,
     /// A pass of that revision or a later one compiled without errors: the state the live
     /// engine gets from the layout no longer comes from the broken text.
     pub clean_pass: bool,
+    /// The unit may go back to the live engine without that pass, once: this is its first
+    /// crash, or its first since such a pass.
+    pub retry: bool,
 }
 
 #[derive(Debug, Default)]
@@ -92,6 +96,8 @@ pub(super) struct LiveUnits {
     /// A warm-up compile hung or crashed the engine (until the preamble changes): warming it
     /// again after the restart's pass would restart it again, forever.
     pub warmup_failed: bool,
+    /// The latest pass compiled without errors.
+    clean_layout: bool,
 }
 
 impl LiveUnits {
@@ -123,21 +129,30 @@ impl LiveUnits {
     }
 
     /// The unit hung or crashed the engine on text `hash` of source revision `revision`:
-    /// quarantine it.
-    pub fn quarantine(&mut self, id: ParaId, hash: u64, revision: Revision) {
+    /// quarantine it. No early retry after a hang: the first compile of a restarted engine has a
+    /// long watchdog, and every other unit would wait for it.
+    pub fn quarantine(&mut self, id: ParaId, hash: u64, revision: Revision, hung: bool) {
         let u = self.unit(id);
+        let before = u.crash;
         u.over_budget = Some((QUARANTINED, 0));
         u.crash = Some(Crash {
             hash,
-            count: u.crash.map_or(1, |c| c.count + 1),
+            count: before.map_or(1, |c| (c.count + u32::from(c.clean_pass)).max(1)),
             revision,
             clean_pass: false,
+            retry: !hung && before.is_none_or(|c| c.clean_pass),
         });
+    }
+
+    /// A pass compiled with errors: its layout may hold what crashed the engine.
+    pub fn on_unclean_pass(&mut self) {
+        self.clean_layout = false;
     }
 
     /// A pass of source revision `revision` compiled without errors: crashes at that revision
     /// or before no longer taint the state the live engine starts from.
     pub fn on_clean_pass(&mut self, revision: Revision) {
+        self.clean_layout = true;
         for u in self.units.values_mut() {
             if let Some(c) = u.crash.as_mut().filter(|c| c.revision <= revision) {
                 c.clean_pass = true;
@@ -147,23 +162,27 @@ impl LiveUnits {
 
     /// The live engine typeset `id`: its earlier crashes no longer count as crashes in a row.
     pub fn forget_crashes(&mut self, id: ParaId) {
-        if let Some(u) = self.units.get_mut(&id) {
-            u.crash = None;
+        if let Some(c) = self.units.get_mut(&id).and_then(|u| u.crash.as_mut()) {
+            c.count = 0;
         }
     }
 
     /// Lift the quarantine of `id` when its text (`hash`) is no longer the one that hung or
-    /// crashed the engine (e.g. a half-typed command that the user finished) and a pass has
-    /// compiled cleanly since, unless the unit has crashed `MAX_CRASH_RETRIES` times in a row.
-    /// The crash count stays until the live engine typesets the unit (`forget_crashes`). Without
-    /// the clean pass, the live engine would start the unit from state the broken text left
-    /// behind and could crash again.
+    /// crashed the engine (e.g. a half-typed command that the user finished) and the layout, which
+    /// the live engine starts the unit from, holds nothing the broken text left behind: a pass has
+    /// compiled cleanly since, or, for one retry, the layout is still the clean one from before the
+    /// crash. Not when the unit has crashed `MAX_CRASH_RETRIES` times in a row. The crash count
+    /// stays until the live engine typesets the unit (`forget_crashes`).
     pub fn lift_quarantine_if_edited(&mut self, id: ParaId, hash: u64) {
+        let clean_layout = self.clean_layout;
         if let Some(u) = self.units.get_mut(&id) {
             let quarantined = u.over_budget.is_some_and(|(v, _)| v == QUARANTINED);
             if quarantined
-                && u.crash
-                    .is_some_and(|c| c.clean_pass && c.hash != hash && c.count < MAX_CRASH_RETRIES)
+                && u.crash.is_some_and(|c| {
+                    (c.clean_pass || c.retry && clean_layout)
+                        && c.hash != hash
+                        && c.count < MAX_CRASH_RETRIES
+                })
             {
                 u.over_budget = None;
             }
@@ -273,7 +292,7 @@ mod tests {
             l.get(a)
                 .is_some_and(|u| u.over_budget == Some((QUARANTINED, 0)))
         };
-        l.quarantine(a, 10, 5);
+        l.quarantine(a, 10, 5, false);
         // the text that crashed the engine stays quarantined, also across layouts
         l.lift_quarantine_if_edited(a, 10);
         l.on_new_layout(7);
@@ -281,8 +300,9 @@ mod tests {
         // edited, but no clean pass since the crash: the layout still carries the broken text
         l.lift_quarantine_if_edited(a, 11);
         assert!(quarantined(&l));
-        // a clean pass of an older revision does not count
+        // a clean pass of an older revision does not count once one with errors came in
         l.on_clean_pass(4);
+        l.on_unclean_pass();
         l.lift_quarantine_if_edited(a, 11);
         assert!(quarantined(&l));
         // a clean pass of that revision or later, then an edit: back to the live engine
@@ -294,22 +314,66 @@ mod tests {
         // a live compile in between resets the count: these crashes are not in a row
         l.forget_crashes(a);
         for n in 1..MAX_CRASH_RETRIES {
-            l.quarantine(a, 20 + u64::from(n), 10 + u64::from(n));
+            l.quarantine(a, 20 + u64::from(n), 10 + u64::from(n), false);
+            l.on_clean_pass(10 + u64::from(n));
         }
-        l.on_clean_pass(100);
         l.lift_quarantine_if_edited(a, 99);
         assert!(
             !quarantined(&l),
             "fewer than MAX_CRASH_RETRIES since the live compile"
         );
         // after MAX_CRASH_RETRIES crashes in a row, only a preamble change lifts it
-        l.quarantine(a, 30, 40);
+        l.quarantine(a, 30, 40, false);
         assert_eq!(l.get(a).unwrap().crash.unwrap().count, MAX_CRASH_RETRIES);
         l.on_clean_pass(100);
         l.lift_quarantine_if_edited(a, 99);
         assert!(quarantined(&l));
         l.on_preamble_change();
         assert!(l.get(a).is_none());
+    }
+
+    #[test]
+    fn one_retry_on_the_clean_layout_from_before_the_crash() {
+        let mut l = LiveUnits::default();
+        let a = ParaId(1);
+        let lifted = |l: &mut LiveUnits, hash| {
+            l.lift_quarantine_if_edited(a, hash);
+            l.get(a).unwrap().over_budget.is_none()
+        };
+        // no clean layout: wait for one
+        l.quarantine(a, 10, 5, false);
+        assert!(!lifted(&mut l, 11));
+        l.on_preamble_change();
+        // the layout is of the text before the crash: back to the live engine once edited
+        l.on_clean_pass(4);
+        l.quarantine(a, 10, 5, false);
+        assert!(!lifted(&mut l, 10), "the text that crashed it");
+        assert!(lifted(&mut l, 11));
+        // the retry crashed too, also after other live compiles: a layout of the new text first
+        l.forget_crashes(a);
+        l.quarantine(a, 11, 6, false);
+        l.on_clean_pass(5);
+        assert!(!lifted(&mut l, 12));
+        l.on_clean_pass(6);
+        assert!(lifted(&mut l, 12));
+        // that layout held its text: another retry
+        l.quarantine(a, 12, 8, false);
+        assert!(lifted(&mut l, 13));
+        // the retry is part of the crash it follows
+        l.quarantine(a, 13, 9, false);
+        assert_eq!(l.get(a).unwrap().crash.unwrap().count, 2);
+        l.on_preamble_change();
+        // a layout with errors came in: it may hold the broken text
+        l.quarantine(a, 10, 9, false);
+        l.on_unclean_pass();
+        assert!(!lifted(&mut l, 11));
+        l.on_preamble_change();
+        // it hung the engine: no retry before a layout of the new text
+        l.on_clean_pass(4);
+        l.quarantine(a, 10, 5, true);
+        assert!(!lifted(&mut l, 11));
+        l.on_clean_pass(5);
+        assert!(lifted(&mut l, 11));
     }
 
     #[test]
