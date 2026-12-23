@@ -17,6 +17,10 @@ impl Drop for Doc {
 }
 
 fn open(name: &str, body: &str) -> Option<Doc> {
+    open_with(name, "", body)
+}
+
+fn open_with(name: &str, preamble: &str, body: &str) -> Option<Doc> {
     if rtex_core::texlive::TexLive::discover().is_err() {
         eprintln!("SKIP: no lualatex");
         return None;
@@ -27,7 +31,9 @@ fn open(name: &str, body: &str) -> Option<Doc> {
     std::fs::create_dir_all(&project).unwrap();
     std::fs::write(
         project.join("main.tex"),
-        format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\\end{{document}}\n"),
+        format!(
+            "\\documentclass{{article}}\n{preamble}\\begin{{document}}\n{body}\\end{{document}}\n"
+        ),
     )
     .unwrap();
     let mut cfg = SessionConfig::new(&project, "main.tex");
@@ -118,6 +124,27 @@ fn more_blank_lines_between_paragraphs_change_nothing() {
     assert_eq!(d.edit(end + 1, end + 2, "").reasons, ["unchanged"]);
     let r = d.edit(end + 1, end + 2, "");
     assert_eq!(r.outcome.removed.len(), 1, "{:?}", r.outcome);
+}
+
+/// Is the edit left to a pass that starts by itself?
+fn waits_for_a_pass(d: &Doc, r: &EditResult) {
+    assert_eq!(r.routed, "background");
+    assert_ne!(r.reasons, ["unchanged"]);
+    d.settled();
+}
+
+#[test]
+fn blank_lines_that_are_printed_are_a_change() {
+    let listing = "{\\small\n\\begin{code}\n} else {\n\n\nlast;\n\\end{code}\n}\n\nText.\n";
+    let preamble = "\\usepackage{listings}\n\\lstnewenvironment{code}{}{}\n";
+    let Some(d) = open_with("printed", preamble, listing) else {
+        return;
+    };
+    waits_for_a_pass(&d, &d.insert("else {\n", "\n"));
+    // a file the host opened that the document does not read as text
+    d.s.set_document("code.py", "a\n\n\nb\n").unwrap();
+    d.settled();
+    waits_for_a_pass(&d, &d.s.set_document("code.py", "a\n\n\n\nb\n").unwrap());
 }
 
 #[test]
