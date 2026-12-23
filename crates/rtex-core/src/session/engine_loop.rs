@@ -82,7 +82,14 @@ impl EngineLoop {
             let Some(req) = self.next_request(wanted_gen) else {
                 continue;
             };
-            if !self.ensure_server(wanted_gen) || !self.sync_labels(wanted_gen) {
+            if !self.ensure_server(wanted_gen) {
+                let failed = self.failed_start.is_some_and(|(gen, _)| gen == wanted_gen);
+                if let Some(req) = req.filter(|r| failed && !r.warmup) {
+                    demote_span(&self.s, &req, "the live engine did not start");
+                }
+                continue;
+            }
+            if !self.sync_labels(wanted_gen) {
                 continue;
             }
             let Some(req) = req else { continue };
@@ -266,6 +273,9 @@ impl EngineLoop {
                         })
                         .ok();
                     self.drop_server();
+                    if !req.warmup {
+                        demote_span(&s, req, "the live engine stopped");
+                    }
                 });
                 false
             }
@@ -312,7 +322,8 @@ impl EngineLoop {
                 link.probes += 1;
                 link.probe_us += t_probe.elapsed().as_micros() as u64;
                 let requeue = |req: FastRequest| {
-                    s.pending.lock().insert(req.par_id, req);
+                    // unless the unit was edited during the probe: the newer request stays
+                    s.pending.lock().entry(req.par_id).or_insert(req);
                     s.pending_signal.0.send(()).ok();
                 };
                 let v = match res {
