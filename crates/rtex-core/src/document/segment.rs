@@ -119,7 +119,9 @@ pub(super) fn compute_line_starts(text: &str) -> Vec<usize> {
 pub(super) fn segment(text: &str, rules: &SegmentRules) -> Vec<(Range<usize>, SpanKind)> {
     let mut out: Vec<(Range<usize>, SpanKind)> = Vec::new();
     let begin_doc = find_command(text, "\\begin{document}");
-    let end_doc = find_command(text, "\\end{document}");
+    // a verbatim environment nothing closes hides the document's end from the scan
+    let end_doc = find_command(text, "\\end{document}")
+        .or_else(|| begin_doc.and_then(|_| text.rfind("\\end{document}")));
     let body_start = match begin_doc {
         Some(i) => {
             let e = i + "\\begin{document}".len();
@@ -134,16 +136,38 @@ pub(super) fn segment(text: &str, rules: &SegmentRules) -> Vec<(Range<usize>, Sp
         None => 0,
     };
     let body_end = end_doc.filter(|e| *e >= body_start).unwrap_or(text.len());
-    let _ = segment_body(text, body_start, body_end, &mut out, rules);
+    // An environment nothing closes (`\begin{itemize}` as it is typed) does not hold the rest of
+    // the file: its span ends at a blank line like any other, and the spans after it keep their
+    // ids. An open verbatim environment hides the `\begin`s after it, hence the rounds.
+    let mut from = body_start;
+    let mut unclosed = Vec::new();
+    for round in 0.. {
+        let (_, open) = segment_body(text, from, body_end, &mut out, rules, &unclosed);
+        let Some(first) = open.first().filter(|_| round < 8) else {
+            break;
+        };
+        from = first.span;
+        out.retain(|(r, _)| r.start < from);
+        unclosed.extend(open.iter().map(|o| o.begin));
+    }
     if body_end < text.len() {
         out.push((body_end..text.len(), SpanKind::Trailer));
     }
     out
 }
 
+/// An environment still open at the end of a segmented slice: where its `\begin` and the span
+/// holding it start.
+pub(super) struct OpenEnv {
+    begin: usize,
+    span: usize,
+}
+
 /// Segment `text[body_start..body_end]` (body material only) appending absolute ranges to `out`.
-/// Returns false when the slice ends inside an open environment or group, or with a run-in
-/// heading still waiting for its title's paragraph. The caller must then re-segment the whole file.
+/// The `\begin`s at `unclosed` open nothing. Returns whether the slice stands on its own, and the
+/// environments open at its end. It does not when there are any, when it ends an environment
+/// begun before it, inside a group, or with a run-in heading still waiting for its title's
+/// paragraph: the caller must then re-segment the whole file.
 ///
 /// Long on purpose: it is one pass over the lines with its state in locals (the open span, the
 /// environment stack, a pending split, a heading whose braces or run-in title are still open),
@@ -154,7 +178,8 @@ pub(super) fn segment_body(
     body_end: usize,
     out: &mut Vec<(Range<usize>, SpanKind)>,
     rules: &SegmentRules,
-) -> bool {
+    unclosed: &[usize],
+) -> (bool, Vec<OpenEnv>) {
     let is_block =
         |name: &str| BLOCK_ENVS.contains(&name) || rules.block_envs.iter().any(|e| e == name);
     let body = &text[body_start..body_end];
@@ -165,6 +190,8 @@ pub(super) fn segment_body(
     };
     let mut cur_start: Option<usize> = None;
     let mut env_stack = Vec::new(); // (environment name, inline picture)
+    let mut open_envs = Vec::new(); // the same environments: where they begin
+    let mut stray_end = false;
     let mut cur_kind = SpanKind::Body;
     // the current span ends before the next non-blank line: after a heading's braces closed or
     // after a block environment closed (the capture closes the unit at those points)
@@ -273,16 +300,27 @@ pub(super) fn segment_body(
         }
         for command in commands {
             match command {
-                EnvCommand::Begin(_, name) => {
+                EnvCommand::Begin(pos, name) => {
+                    let begin = body_start + start + pos;
+                    if unclosed.contains(&begin) {
+                        continue;
+                    }
                     env_stack.push((name, inline_picture && PICTURE_ENVS.contains(&name)));
+                    open_envs.push(OpenEnv {
+                        begin,
+                        span: body_start + cur_start.unwrap_or(start),
+                    });
                 }
                 EnvCommand::End(name) => {
                     if let Some(idx) = env_stack.iter().rposition(|&(env, _)| env == name) {
                         let (_, inline) = env_stack[idx];
                         env_stack.truncate(idx);
+                        open_envs.truncate(idx);
                         if env_stack.is_empty() && is_block(name) && !inline {
                             split_pending = true;
                         }
+                    } else {
+                        stray_end = true;
                     }
                 }
             }
@@ -291,7 +329,25 @@ pub(super) fn segment_body(
     if let Some(s) = cur_start {
         flush(out, s, body.len(), cur_kind);
     }
-    env_stack.is_empty() && group_depth == 0 && !title_pending
+    let whole = env_stack.is_empty() && !stray_end && group_depth == 0 && !title_pending;
+    (whole, open_envs)
+}
+
+impl FileBuf {
+    /// The span begins an environment that nothing closes.
+    pub(crate) fn leaves_env_open(&self, span: &Span) -> bool {
+        span.kind == SpanKind::Env
+            && !segment_body(
+                &self.text,
+                span.range.start,
+                span.range.end,
+                &mut Vec::new(),
+                &self.rules,
+                &[],
+            )
+            .1
+            .is_empty()
+    }
 }
 
 /// The source the fast path typesets for a span: its text without the trailing newline, plus
