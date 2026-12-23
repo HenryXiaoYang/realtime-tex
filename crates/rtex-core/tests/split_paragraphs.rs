@@ -85,6 +85,23 @@ fn a_paragraph_that_leaves_its_file_is_not_live() {
     assert_eq!(split, ["Last of a.", "Last of c."], "{units:?}");
 }
 
+/// A `$` being typed: TeX ends the paragraph itself at the blank line. The next one is its own.
+#[test]
+fn unclosed_math_does_not_join_the_next_paragraph() {
+    let main = "\\documentclass{article}\n\\begin{document}\nAn $a+b open formula.\n\n\
+        The next paragraph.\n\n\\paragraph{Title} Here a+b$ too.\n\nThe last one.\n\
+        \\end{document}\n";
+    let Some(units) = common::units("open-math", &[("main.tex", main)], &[]) else {
+        return;
+    };
+    assert_eq!(units.len(), 4, "{units:?}");
+    for open in [0, 2] {
+        assert_eq!(units[open].reasons, [Reason::UnbalancedMath]);
+    }
+    let live = |u: &common::Unit| matches!(u.verdict, Some(Ok(())));
+    assert!(live(&units[1]) && live(&units[3]), "{units:?}");
+}
+
 /// The text after the float has no unit of its own: it is not a new paragraph either, to be set
 /// with the settings of its neighbour.
 #[test]

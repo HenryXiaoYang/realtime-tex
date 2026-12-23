@@ -55,6 +55,7 @@
   - `\subsection` and `\subsubsection` of the AMS classes (`amsart`, `amsproc`, `amsbook`), which
     are set at the start of the paragraph below them. That paragraph went live without its title;
   - text below a theorem that such a title runs into without a blank line;
+  - the paragraph after one with a `$` that was still open at the last full compile.
 - Live edits that showed something else than the full compile:
   - a paragraph with a float in it (no blank line before the float) lost the text after the float.
     It now waits for the full compile (`SplitParagraph`), and so does a figure or table inside
