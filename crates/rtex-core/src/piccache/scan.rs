@@ -160,6 +160,7 @@ pub fn scan_pictures(
                 }
                 // files read here come before everything after this line
                 for (_, target, _) in crate::document::find_inputs(line) {
+                    let target = crate::document::tex_file(target, |f| self.texts.contains_key(f));
                     if self.texts.contains_key(&target) {
                         self.walk(&target, 0);
                     }

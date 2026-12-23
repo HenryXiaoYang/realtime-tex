@@ -9,11 +9,11 @@ mod segment;
 mod tests;
 
 pub use align::align_spans;
-pub(crate) use inputs::find_inputs;
 pub use inputs::{
     body_setup_statements, expand_inputs, input_targets, inputted_files, load_project_files,
     transitive_inputs, FileSet,
 };
+pub(crate) use inputs::{find_inputs, tex_file};
 pub use lex::strip_comment;
 pub(crate) use lex::{find_command, is_verbatim_env};
 pub use segment::fast_source;

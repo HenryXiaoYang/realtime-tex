@@ -634,6 +634,35 @@ fn an_end_typed_far_below_its_begin_closes_it() {
 }
 
 #[test]
+fn an_input_name_with_a_dot_gets_the_tex_extension() {
+    let dir = std::env::temp_dir().join(format!("rtex-dotted-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // what lualatex reads: name.tex before name; \include only name.tex
+    let main = "\\begin{document}\n\\input{chap.01}\n\\include{chap.02}\n\\subfile{chap.03}\n\
+                \\input{both.x}\n\\input{plot.tikz}\n\\input{own.tex}\n\\include{bare.x}\n\\end{document}\n";
+    let read = [
+        "both.x.tex",
+        "chap.01.tex",
+        "chap.02.tex",
+        "chap.03.tex",
+        "own.tex",
+        "plot.tikz",
+    ];
+    for name in read.iter().chain(&["both.x", "own.tex.tex", "bare.x"]) {
+        std::fs::write(dir.join(name), format!("<{name}>")).unwrap();
+    }
+    std::fs::write(dir.join("main.tex"), main).unwrap();
+    let files = load_project_files(&dir, "main.tex").unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(files.len(), read.len() + 1, "{:?}", files.keys());
+    assert!(transitive_inputs(main, &files).iter().eq(read.iter()));
+    let inputted = inputted_files(&files);
+    assert!(inputted.contains("chap.01.tex") && !inputted.contains("chap.02.tex"));
+    let whole = expand_inputs(main, &files);
+    assert!(read.iter().all(|f| whole.contains(&format!("<{f}>"))));
+}
+
+#[test]
 fn an_environment_stored_in_an_argument_is_not_open() {
     let kinds = |body: &str| -> Vec<(String, SpanKind)> {
         segment(body, &SegmentRules::default())

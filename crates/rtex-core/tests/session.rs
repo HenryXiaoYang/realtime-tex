@@ -664,7 +664,8 @@ fn multi_paragraph_span_is_one_live_unit() {
 }
 
 /// A project split over files: paragraphs in an `\input`ted chapter are live, an edit to a
-/// preamble file restarts the engine, and a new `\input` line loads its file.
+/// preamble file restarts the engine, and a new `\input` line loads its file (`02.two.tex` for
+/// `02.two`).
 #[test]
 fn input_files_are_tracked() {
     if rtex_core::texlive::TexLive::discover().is_err() {
@@ -691,7 +692,7 @@ fn input_files_are_tracked() {
     )
     .unwrap();
     std::fs::write(
-        project.join("chapters/two.tex"),
+        project.join("chapters/02.two.tex"),
         "Paragraph from the second chapter file.\n",
     )
     .unwrap();
@@ -707,7 +708,10 @@ fn input_files_are_tracked() {
         .spans(&project.join("chapters/one.tex").to_string_lossy())
         .is_empty());
     assert!(!s.spans("macros.tex").is_empty());
-    assert!(s.spans("chapters/two.tex").is_empty(), "not referenced yet");
+    assert!(
+        s.spans("chapters/02.two.tex").is_empty(),
+        "not referenced yet"
+    );
     let Event::LayoutUpdate {
         eligible_paragraphs,
         ..
@@ -804,13 +808,13 @@ fn input_files_are_tracked() {
             Edit {
                 start_byte: pos,
                 end_byte: pos,
-                text: "\\input{chapters/two}\n\n".into(),
+                text: "\\input{chapters/02.two}\n\n".into(),
             },
         )
         .unwrap();
     assert_eq!(r4.routed, "background", "{:?}", r4.reasons);
     assert!(
-        !s.spans("chapters/two.tex").is_empty(),
+        !s.spans("chapters/02.two.tex").is_empty(),
         "the new file is loaded"
     );
     loop {
@@ -823,7 +827,7 @@ fn input_files_are_tracked() {
             unreachable!()
         };
         if versions.source_revision >= r4.source_revision {
-            let two = s.spans("chapters/two.tex");
+            let two = s.spans("chapters/02.two.tex");
             assert!(
                 two.iter().any(|sp| eligible_paragraphs.contains(&sp.id)),
                 "paragraph of the new file has a context"
