@@ -76,7 +76,7 @@ end
 -- LaTeX puts into captions, headings and environments are always among them, because babel and
 -- KOMA-Script change them without one (\selectlanguage, \renewcaptionname).
 local tracked_macros = { "arraystretch", "baselinestretch", "figurename", "tablename", "partname",
-  "chaptername", "abstractname", "proofname", "refname", "bibname" }
+  "chaptername", "abstractname", "proofname", "refname", "bibname", "@makefnmark" }
 local prev_macros = {}
 -- The macros that \appendix, \frontmatter, \mainmatter and \backmatter set: the word before a
 -- chapter's number, the switch that turns the number off, ... Every class has its own, so they

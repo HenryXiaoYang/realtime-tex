@@ -62,6 +62,7 @@
     another environment (`FloatInEnvironment`), which reported false errors after about 50 edits;
   - a chapter after `\appendix` read "Chapter A", and one in the front or back matter got a number;
   - captions ignored the names set by `\renewcaptionname` or `\selectlanguage`;
+  - footnote marks changed by the class's `\maketitle` (`mn2e`) had the form they have before it;
   - with ctex or luatexja, the lines of Chinese or Japanese verbatim text were joined, `lstlisting`
     could stop the live engine, and a chapter after a blank page was placed on the page before;
   - paragraphs inside a group begun above them (`\begingroup\small`) had the font and color
