@@ -161,7 +161,8 @@ local function install_context(id, ctx)
   end
   table.sort(mnames)
   for _, k in ipairs(mnames) do
-    local d = S.def_from_meaning(k, ctx.macros[k])
+    local d = ctx.macros[k] == "\\relax" and "\\let\\" .. k .. "\\relax "
+      or S.def_from_meaning(k, ctx.macros[k])
     if d then extra[#extra + 1] = d end
   end
   -- \newif switches (glossaries' first-use \ifglo@<label>@flag): their value at the unit,

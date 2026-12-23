@@ -77,16 +77,37 @@ end
 local tracked_macros = { "arraystretch", "baselinestretch", "figurename", "tablename", "partname",
   "chaptername", "abstractname", "proofname", "refname", "bibname" }
 local prev_macros = {}
+-- The macros that \appendix, \frontmatter, \mainmatter and \backmatter set: the word before a
+-- chapter's number, the switch that turns the number off, ... Every class has its own, so they
+-- are read from the bodies of those commands and of the ones they wrap (hyperref's \HyOrg@appendix,
+-- memoir's \@memfront).
+local function scan_matter_command(name, seen, done)
+  local body = not done[name] and macro(name)
+  if not body then return end
+  done[name] = true
+  for _, set in ipairs({ "\\[gex]?def", "\\let", "\\renewcommand%s*%*?%s*{?" }) do
+    for n in body:gmatch(set .. "%s*\\([%a@]+)") do seen[n] = true end
+  end
+  for n in body:gmatch("\\([%a@]+)") do
+    local switch = n:match("^(.+)true$") or n:match("^(.+)false$")
+    if switch then seen["if" .. switch] = true end
+    if n:find("appendix", 1, true) or n:find("matter", 1, true) or n:find("mem", 1, true) then
+      scan_matter_command(n, seen, done)
+    end
+  end
+  scan_matter_command(name .. " code", seen, done) -- made with \NewDocumentCommand (KOMA-Script)
+end
 -- Glossary entries the source defines (\newglossaryentry, \newacronym, \newabbreviation):
 -- their first-use switch \ifglo@<label>@flag is set globally by the first \gls, so the long
 -- form appears once; tracked like a macro, it is replayed per unit (and reset after each
 -- compile) by the server.
 local gls_labels = {}
--- \iftrue / \iffalse for a switch made by \newif (token.get_meaning has no meaning for a
--- primitive); nil otherwise
+-- \iftrue / \iffalse for a switch made by \newif, \relax for a name \let to it (token.get_meaning
+-- has no meaning for a primitive); nil otherwise
 local IFTRUE, IFFALSE
 local function if_meaning(name)
   local ok, t = pcall(token.create, name)
+  if ok and t and t.cmdname == "relax" then return "\\relax" end
   if not ok or not t or t.cmdname ~= "if_test" then return nil end
   IFTRUE = IFTRUE or token.create("iftrue")
   IFFALSE = IFFALSE or token.create("iffalse")
@@ -225,6 +246,19 @@ function C.begin_document()
     for i = 1, #tracked_macros do if tracked_macros[i] == name then known = true end end
     -- only macros (not counters, lengths or primitives): \c@…, \the…, \if… are handled elsewhere
     if not known and not name:match("^the") and not name:match("^if") then tracked_macros[#tracked_macros + 1] = name end
+  end
+  local matter, done = {}, {}
+  for _, name in ipairs({ "appendix", "appendices", "frontmatter", "mainmatter", "backmatter" }) do
+    scan_matter_command(name, matter, done)
+  end
+  -- not the \the<counter> formats (thefmt_delta), the headings (they carry this capture's hooks)
+  -- or what is only set for a moment
+  for _, name in ipairs(counter_names) do matter["the" .. name] = nil end
+  for _, names in ipairs({ C.HEADINGS, tracked_macros, { "protect", "ifif" } }) do
+    for _, name in ipairs(names) do matter[name] = nil end
+  end
+  for name in pairs(matter) do
+    if not name:find("^@temp") then tracked_macros[#tracked_macros + 1] = name end
   end
   local labels = {}
   for label in pairs(gls_labels) do labels[#labels + 1] = label end
