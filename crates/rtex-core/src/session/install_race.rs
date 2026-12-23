@@ -7,7 +7,7 @@ use super::state::Shared;
 use super::*;
 use crate::document::{Edit, ParaId, Revision, Span, SpanKind};
 use crate::layout::Fragment;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 type Hook = Arc<dyn Fn() + Send + Sync>;
 /// By build folder: the tests of this process each have a session.
@@ -400,5 +400,61 @@ fn a_revision_counts_once_its_text_is_in() {
         drop(files);
         assert_eq!(typing.join().unwrap().source_revision, before + 1);
     });
+    close(s, root);
+}
+
+/// Two units edited before a swap and compiled after it: the first gets its context, under its
+/// new unit id, from the new layout; that id was the second one's in the old layout.
+#[test]
+fn requests_that_cross_a_swap_keep_their_own_contexts() {
+    // the paragraph after a heading is not indented, the next one is
+    let body = format!("First {TEXT}\n\n\\section{{A}}\n\nSecond {TEXT}\n\nThird {TEXT}\n\n");
+    let Some((s, root)) = open("contexts", &body) else {
+        return;
+    };
+    s.pause_background(false);
+    settled(&s);
+    s.pause_background(true);
+    let uid = |id| s.shared.layout.lock().unit(id).unwrap().uid;
+    let (second, third) = (span_with(&s, "Second"), span_with(&s, "Third"));
+    let old = uid(third.id);
+    let at = s.document_text("main.tex").unwrap().find("First").unwrap();
+    replace(&s, at, at, "New.\n\n");
+    let requests: Vec<FastRequest> = {
+        let files = s.shared.files.lock();
+        let layout = s.shared.layout.lock();
+        let policy = s.shared.policy.lock();
+        let fb = &files["main.tex"];
+        [second.id, third.id]
+            .into_iter()
+            .map(|id| {
+                let span = fb.span(id).unwrap();
+                s.route_span("main.tex", &files, fb, span, 2, 99, &layout, &policy)
+                    .0
+                    .unwrap()
+            })
+            .collect()
+    };
+    s.pause_background(false);
+    settled(&s);
+    assert_eq!(uid(second.id), old);
+    // the warm-up of the new layout is done
+    std::thread::sleep(Duration::from_millis(500));
+    let mut pending = s.shared.pending.lock();
+    pending.extend(requests.into_iter().map(|r| (r.par_id, r)));
+    drop(pending);
+    s.shared.pending_signal.0.send(()).ok();
+    let mut seen = BTreeSet::new();
+    while seen.len() < 2 {
+        let (e, _) = s.wait_for(Duration::from_secs(30), |e| {
+            matches!(e, Event::ParagraphUpdate { edit_id: 99, .. })
+        });
+        let Some(Event::ParagraphUpdate { par_id, dl, .. }) = e else {
+            panic!("no result, only {seen:?}");
+        };
+        let same = s.shared.layout.lock().probe_check(par_id, &dl);
+        assert_eq!(same, Ok(()), "{par_id:?}");
+        seen.insert(par_id);
+    }
     close(s, root);
 }
