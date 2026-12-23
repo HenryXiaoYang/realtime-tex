@@ -72,7 +72,7 @@
   - a blank line added or removed after an environment did not change the indent of the paragraph
     below it;
   - an edit made just before a new layout arrived could be typeset with another paragraph's
-    context until the next layout.
+    context until the next layout;
   - the last paragraph of an `\input` file lost what follows it in the file read next. It now
     waits for the full compile (`SplitParagraph`) unless that starts a new paragraph;
   - a live result whose rows kept their number but not their height, such as a display equation
