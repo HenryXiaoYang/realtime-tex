@@ -1,12 +1,15 @@
-//! Every edit answered `fast` is followed by a live result of its text or by a pass. Skipped
-//! without lualatex.
+//! Every edit answered `fast` is followed by a live result of its text or by a pass, and the
+//! result has the page's colors. Skipped without lualatex.
 
 use rtex_core::{Convergence, Edit, Event, Session, SessionConfig};
+use rtex_dl::{Item, Line};
 use std::time::Duration;
 
 struct Doc {
     s: Session,
     root: std::path::PathBuf,
+    /// The events up to the first settled layout.
+    opened: Vec<Event>,
 }
 
 impl Drop for Doc {
@@ -29,11 +32,12 @@ fn open(name: &str, main: &str) -> Option<Doc> {
     cfg.build_dir = root.join("build");
     cfg.debounce = Duration::from_millis(50);
     cfg.fast_budget = Duration::from_secs(60); // slow on purpose
-    let doc = Doc {
+    let mut doc = Doc {
         s: Session::open(cfg).unwrap(),
         root,
+        opened: Vec::new(),
     };
-    doc.until("a settled layout", |e| {
+    doc.opened = doc.until("a settled layout", |e| {
         matches!(
             e,
             Event::LayoutUpdate {
@@ -102,4 +106,57 @@ fn an_edit_waits_for_a_pass_when_the_live_engine_does_not_start() {
     };
     d.type_before("words", "new ");
     d.until("pass", |e| matches!(e, Event::LayoutUpdate { .. }));
+}
+
+/// The color operators among the items of `lines`.
+fn colors<'a>(lines: impl IntoIterator<Item = &'a Line>) -> Vec<String> {
+    let items = lines.into_iter().flat_map(|l| &l.items);
+    items
+        .filter_map(|i| match i {
+            Item::Color { data, .. } if !data.is_empty() => Some(data.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A live edit in the paragraph of a citation has the colors of the page.
+fn a_citation_is_live(name: &str, packages: &str) {
+    let main = format!(
+        "\\documentclass{{article}}\n{packages}\\pagestyle{{empty}}\n\\begin{{document}}\n\
+         As in \\cite{{a}}, here.\n\n\\begin{{thebibliography}}{{9}}\\bibitem{{a}} A book.\n\
+         \\end{{thebibliography}}\n\\end{{document}}\n"
+    );
+    let Some(d) = open(name, &main) else {
+        return;
+    };
+    let page = d.opened.iter().rev().find_map(|e| match e {
+        Event::LayoutUpdate { pages_changed, .. } => pages_changed.first(),
+        _ => None,
+    });
+    let on_page = colors(&page.unwrap().dl.lines[..1]);
+    assert!(!on_page.is_empty(), "no color on the page");
+    let id = d.type_before("here", "right ");
+    let seen = d.until(
+        "live result",
+        |e| matches!(e, Event::ParagraphUpdate { edit_id, .. } if *edit_id == id),
+    );
+    let Some(Event::ParagraphUpdate { dl, status, .. }) = seen.last() else {
+        unreachable!()
+    };
+    assert_eq!((status.as_str(), colors(&dl.lines)), ("ok", on_page));
+}
+
+const HYPERREF: &str = "\\usepackage[colorlinks,citecolor=blue]{hyperref}\n";
+
+#[test]
+fn a_citation_keeps_the_color_of_its_link() {
+    a_citation_is_live("cite", HYPERREF);
+}
+
+/// babel puts hyperref's `\bibcite` in the place of natbib's after the `.aux` is read.
+#[test]
+fn a_natbib_citation_is_live_with_babel_and_hyperref() {
+    let packages =
+        format!("\\usepackage[english]{{babel}}\n{HYPERREF}\\usepackage[numbers]{{natbib}}\n");
+    a_citation_is_live("natbib", &packages);
 }

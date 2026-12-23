@@ -70,10 +70,8 @@
     waits for the full compile (`SplitParagraph`) unless that starts a new paragraph;
   - a live result whose rows kept their number but not their height, such as a display equation
     after a longer line, overlapped the text below it until a later full compile. It now starts one
-    (`pagination_stale`).
-- An edit answered `fast` could get no live result and no full compile: when the live engine did not
-  start or stopped before the edit reached it, and when the paragraph was edited again while its
-  live result was checked for the first time.
+    (`pagination_stale`);
+  - `\cite` lost the link color of `hyperref` in a live edit.
 - An edit answered `fast` could get no live result and no full compile: when the live engine did not
   start or stopped before the edit reached it, and when the paragraph was edited again while its
   live result was checked for the first time.
