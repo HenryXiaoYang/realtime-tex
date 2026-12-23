@@ -138,6 +138,8 @@ pub(super) struct Shared {
     /// Directory of the last finished background pass (its aux family seeds the next pass;
     /// its PDF and capture files stay until a later pass reuses the directory).
     pub(super) last_pass_dir: Mutex<Option<PathBuf>>,
+    /// `PassPlan::biber_ran_on` of this session's passes.
+    pub(super) biber_ran_on: Mutex<Option<(u64, Vec<u8>)>>,
     /// The picture cache index as of a layout version (the live engine reuses cached pictures).
     pub(super) pic_index: Mutex<Option<(u64, crate::piccache::PicCache)>>,
     /// The source scan for pictures at a revision (the whole project; one scan per edit, not

@@ -79,10 +79,11 @@ it. While the document is typeset, it records, for every unit:
 - **The page contents**: a display list per page (see [display-list.md](display-list.md)).
 
 It also runs `biber` or `bibtex` and `makeindex` (or the program imakeidx asks for) when the
-document needs them. The pass repeats until the auxiliary files stop changing, which is what
-makes cross-references and the table of contents settle. That usually takes one or two runs,
-and at most five. When you edit meanwhile, it stops after the current run and starts again from
-the new text and the auxiliary files so far. See [Convergence](#convergence) below.
+document needs them; `biber` only when something it reads has changed. The pass repeats until the
+auxiliary files stop changing, which is what makes cross-references and the table of contents
+settle. That usually takes one or two runs, and at most five. When you edit meanwhile, it stops
+after the current run and starts again from the new text and the auxiliary files so far. See
+[Convergence](#convergence) below.
 
 ## What happens on a keystroke
 

@@ -1,5 +1,6 @@
 //! The aux family between passes: its signature (has anything a later pass reads changed?), what the bibliography program reads, rerun requests in the log, copying it to the next pass, and the labels in it.
 
+use crate::texlive::TexLive;
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 
@@ -114,6 +115,78 @@ pub(super) fn bib_input(out_dir: &Path, jobname: &str) -> u64 {
         }
     }
     h.finish()
+}
+
+/// Hash of what a Biber run in `main_dir` reads: the control file and its options (`bib_input`),
+/// every file each of its databases can be found at, and the program. `None` when that cannot
+/// be told: a wildcard, a database not found here (a remote one, a name written in another
+/// way), a `biber.conf`, whose options can name more files. `kpsewhich` runs as Biber's own
+/// lookup does (its folder and search path).
+pub(super) fn biber_input(
+    tl: &TexLive,
+    bib_input: u64,
+    main_dir: &Path,
+    out_dir: &Path,
+    jobname: &str,
+    mut kpsewhich: std::process::Command,
+) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    const CONF: &str = "biber.conf";
+    let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
+    let (home, xdg, appdata) = (var("HOME"), var("XDG_CONFIG_HOME"), var("APPDATA"));
+    let home = |dir: &str| home.as_ref().map(|h| h.join(dir));
+    let configured = [
+        Some(main_dir.join(CONF)),
+        Some(main_dir.join(".biber.conf")),
+        home(".biber.conf"),
+        home(".config/biber/biber.conf"),
+        home("Library/biber/biber.conf"),
+        xdg.map(|d| d.join("biber").join(CONF)),
+        appdata.map(|d| d.join("biber").join(CONF)),
+    ];
+    if configured.iter().flatten().any(|p| p.exists()) {
+        return None;
+    }
+    let bcf = std::fs::read_to_string(out_dir.join(format!("{jobname}.bcf"))).ok()?;
+    let mut names = Vec::new();
+    for tag in bcf.split("<bcf:datasource ").skip(1) {
+        let (attributes, rest) = tag.split_once('>')?;
+        if attributes.contains("glob=\"true\"") {
+            return None;
+        }
+        names.push(rest.split_once('<')?.0);
+    }
+    let found = kpsewhich.arg(CONF).args(&names).output().ok()?.stdout;
+    let found: Vec<PathBuf> = std::str::from_utf8(&found)
+        .ok()?
+        .lines()
+        .map(|p| main_dir.join(p))
+        .collect();
+    if found.iter().any(|p| p.ends_with(CONF)) {
+        return None;
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    bib_input.hash(&mut h);
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let (biber, program) = tl
+        .bin_dir
+        .iter()
+        .cloned()
+        .chain(std::env::split_paths(&path))
+        .map(|d| d.join(crate::paths::exe("biber")))
+        .find_map(|p| Some((std::fs::metadata(&p).ok()?, p)))?;
+    (program, biber.len(), biber.modified().ok()?).hash(&mut h);
+    for name in names {
+        // an absolute name replaces the folder it is joined to
+        let mut places = vec![out_dir.join(name), main_dir.join(name)];
+        places.extend(found.iter().filter(|p| p.ends_with(name)).cloned());
+        let texts: Vec<_> = places.iter().map(|p| std::fs::read(p).ok()).collect();
+        if texts.iter().all(Option::is_none) {
+            return None;
+        }
+        texts.hash(&mut h);
+    }
+    Some(h.finish())
 }
 
 /// Whether the log of a pass asks for another one. `bib_ran`: the bibliography program has

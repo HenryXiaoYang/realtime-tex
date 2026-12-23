@@ -147,6 +147,7 @@ impl Session {
             convergence: Mutex::new(None),
             standby: Mutex::new(None),
             last_pass_dir: Mutex::new(None),
+            biber_ran_on: Mutex::new(None),
             pic_index: Mutex::new(None),
             pic_scan: Mutex::new(None),
             fast_failures: Mutex::new(BTreeMap::new()),

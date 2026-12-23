@@ -163,6 +163,53 @@ fn an_entry_cited_only_by_another_entry_is_resolved() {
 }
 
 #[test]
+fn biber_runs_again_for_a_changed_database_and_not_for_an_edit() {
+    if std::process::Command::new("biber")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("SKIP: no biber");
+        return;
+    }
+    let main = "\\documentclass{article}\n\\usepackage[backend=biber]{biblatex}\n\
+                \\addbibresource{refs.bib}\n\\begin{document}\n\
+                First paragraph cites the book~\\cite{knuth1984} in running text.\n\n\
+                A second paragraph without citations.\n\\printbibliography\n\\end{document}\n";
+    let Some((s, project, build)) = session("biber", &[("main.tex", main), ("refs.bib", BIB)])
+    else {
+        return;
+    };
+    // of the last pass: `main.blg` has the time of its Biber run
+    let last = |ext: &str| {
+        ["pass-0", "pass-1"]
+            .iter()
+            .map(|d| build.join("bg").join(d))
+            .filter(|d| d.join("main.rtex.json").exists())
+            .max_by_key(|d| {
+                let json = std::fs::metadata(d.join("main.rtex.json")).unwrap();
+                json.modified().unwrap()
+            })
+            .and_then(|d| std::fs::read_to_string(d.join(format!("main.{ext}"))).ok())
+            .unwrap()
+    };
+    wait_converged(&s);
+    let (blg, bbl) = (last("blg"), last("bbl"));
+    assert!(bbl.contains("Knuth"), "{bbl}");
+    std::thread::sleep(Duration::from_millis(1100));
+    insert_after(&s, &project, "A second paragraph", " with more words");
+    s.request_layout();
+    wait_converged(&s);
+    assert_eq!(last("blg"), blg, "Biber ran for an edit in the text");
+    assert_eq!(last("bbl"), bbl);
+    std::fs::write(project.join("refs.bib"), BIB.replace("Knuth", "Lamport")).unwrap();
+    s.request_layout();
+    wait_converged(&s);
+    let bbl = last("bbl");
+    assert!(bbl.contains("Lamport") && !bbl.contains("Knuth"), "{bbl}");
+}
+
+#[test]
 fn makeindex_runs_between_passes() {
     // makeindex with no file reads stdin (empty here) and writes stdout
     let have_makeindex = std::process::Command::new("makeindex")
