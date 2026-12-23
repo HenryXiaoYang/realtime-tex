@@ -183,6 +183,7 @@ function C.setup(opts)
   C.attr_unit = luatexbase.new_attribute("rtex_unit")
   luatexbase.add_to_callback("pre_linebreak_filter", C.pre_linebreak, "rtex-capture")
   luatexbase.add_to_callback("post_linebreak_filter", C.post_linebreak, "rtex-capture")
+  luatexbase.add_to_callback("buildpage_filter", C.inserts, "rtex-capture")
   local extra = os.getenv("RTEX_UNIT_ENVS") or ""
   for name in extra:gmatch("[^,%s]+") do C.BLOCK_ENVS[#C.BLOCK_ENVS + 1] = name end
 end
@@ -409,15 +410,29 @@ dofile(kpse.find_file("rtex-capture-linebreak.lua", "lua") or "rtex-capture-line
 C.images = {}
 function C.image(...) dl.note_image(C.images, ...) end
 
+-- buildpage_filter: an insert (footnote text) is not one of its unit's rows, a live update leaves
+-- it on the page: its lines lose the unit attribute while it is on the contribution list, before
+-- a page can take it.
+local HLIST, VLIST, INS = node.id("hlist"), node.id("vlist"), node.id("ins")
+local function detach(head)
+  for n in node.traverse(head) do
+    if n.id == HLIST then node.set_attribute(n, C.attr_unit, UNSET)
+    elseif n.id == VLIST then detach(n.head) end
+  end
+end
+function C.inserts()
+  for n in node.traverse_id(INS, tex.lists.contrib_head) do detach(n.head) end
+end
 -- Rows of a paragraph unit that come from a deeper paragraph (nest >= 2) reached through
--- vlists only are migrated material: footnote text (\insert), \vadjust, \marginpar. Inside
--- environment units (floats, minipages) deeper paragraphs are the unit's own content.
+-- vlists only are migrated material (\vadjust, \marginpar), unless that paragraph is in a
+-- display (\intertext, an equation number on a line of its own). Inside environment units
+-- (floats, minipages) deeper paragraphs are the unit's own content.
 local function is_insert(seq, unit)
   local p = C.paras[seq]
   if not p then return false end
   if p.groupcode == "insert" or p.groupcode == "adjust" then return true end
   local u = unit and C.units[unit]
-  if u and (u.kind == "par" or u.kind == "heading") and p.nest >= 2 then return true end
+  if u and (u.kind == "par" or u.kind == "heading") and p.nest >= 2 and not p.display then return true end
   return false
 end
 
