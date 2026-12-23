@@ -108,6 +108,7 @@ local last_nfss = nil
 --   finish() traverses the box, checks the state fingerprint and sends the result.
 -- The TeX side runs `\loop\rtexstep\ifnum\rtexcontinue>0 \repeat`.
 S.current = nil
+local work_dir = os.getenv("RTEX_WORK_DIR") or "."
 local head_tokens, tail_after_group  -- built in init once the \luafunction slots are known
 -- What runs once a unit's groups are closed, up to S.finish.
 function S.tail(ctx) return ctx.after_group .. tail_after_group end
@@ -257,7 +258,7 @@ function S.begin_compile(req_id, ctx_id, source, pics)
     -- catcodes in force when TeX reaches the line, and listings adds one of its own inside
     -- lstlisting, so only a file read runs them right. The comment line keeps the source's line
     -- numbers: line 1 is the replay head either way.
-    local path = status.output_directory .. "/rtex-unit.tex"
+    local path = work_dir .. "/rtex-unit.tex"
     os.remove(path) -- ext4 flushes a file that was truncated and rewritten: 3 ms against 0.05
     local f = assert(io.open(path, "wb"))
     f:write("%\n", source)
@@ -341,7 +342,7 @@ function S.graphic_file(name)
   local data = read_whole(g.path)
   if not data then return g.copy end
   ncopies = ncopies + 1
-  local copy = format("%s/rtex-img%d%s", status.output_directory, ncopies, match(g.path, "%.%w+$") or "")
+  local copy = format("%s/rtex-img%d%s", work_dir, ncopies, match(g.path, "%.%w+$") or "")
   local f = io.open(copy, "wb")
   if not f then return g.copy end
   f:write(data)
