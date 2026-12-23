@@ -504,6 +504,19 @@ function S.dispatch(req)
   elseif req.op == "labels" then
     -- \newlabel / \bibcite definitions from the last pass's aux: \r@name, \b@key
     local n = 0
+    -- token.set_macro stores an active character (the `~` of `Smith et~al.`) as a broken token:
+    -- TeX itself reads a value that has one, like the .aux: with the document's shorthands
+    local active = {}
+    for c = 33, 126 do if tex.getcatcode(c) == 13 then active[#active + 1] = "%" .. string.char(c) end end
+    active = #active > 0 and "[" .. table.concat(active) .. "]"
+    local function define(name, value)
+      if active and value:find(active) then
+        tex.print(S.cct, "\\begingroup\\makeatletter\\expandafter\\gdef\\csname " .. name .. "\\endcsname%")
+        tex.print("{" .. value:gsub("\n", " ") .. "}\\endgroup")
+      else
+        token.set_macro(S.cct, name, value, "global")
+      end
+    end
     -- hyperref's \bibcite (without natbib) makes the number a link, with the citation color
     -- (\bibcite can be this one under natbib too, with babel: natbib's own read the .aux)
     local function linked(body) return body:find("hyper@@link", 1, true) ~= nil end
@@ -512,9 +525,9 @@ function S.dispatch(req)
       local key = match(kv[1], "^b@(.*)")
       local old = key and token.get_macro(kv[1])
       if key and (old and linked(old) or not old and new) then
-        token.set_macro(S.cct, kv[1], "\\hyper@@link[cite]{}{cite." .. key .. "\\@extra@b@citeb}{" .. kv[2] .. "}", "global")
+        define(kv[1], "\\hyper@@link[cite]{}{cite." .. key .. "\\@extra@b@citeb}{" .. kv[2] .. "}")
       else
-        token.set_macro(kv[1], kv[2], "global")
+        define(kv[1], kv[2])
       end
       n = n + 1
     end

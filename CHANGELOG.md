@@ -76,6 +76,8 @@
     after a longer line, overlapped the text below it until a later full compile. It now starts one
     (`pagination_stale`);
   - `\cite` lost the link color of `hyperref` in a live edit;
+  - a citation label with a tie (`Smith et~al.`, as `natbib` styles write it) lost its space, or
+    gave a TeX error, in a live edit;
   - an edit in the abstract of an `amsart` document, whose text `\maketitle` sets, left it empty
     until the full compile was done.
 - An edit answered `fast` could get no live result and no full compile: when the live engine did not
