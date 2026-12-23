@@ -49,6 +49,18 @@ fn source_span(u: &CapturedUnit, file: &str, snapshot: &[SnapshotSpan]) -> Optio
 }
 
 impl LayoutStore {
+    /// An empty store that goes on from this one: `install` reads the next pass into it (pages
+    /// that did not change keep their lists) while this one stays in use.
+    pub fn successor(&self) -> LayoutStore {
+        LayoutStore {
+            layout_version: self.layout_version,
+            context_revision: self.context_revision,
+            pages: self.pages.clone(),
+            page_hashes: self.page_hashes.clone(),
+            ..Default::default()
+        }
+    }
+
     /// Install a finished capture pass and index its unambiguous source span mappings.
     pub fn install(
         &mut self,
@@ -313,7 +325,7 @@ impl LayoutStore {
             let dl = if self.page_hashes.get(&n) == Some(&h) && self.pages.contains_key(&n) {
                 None
             } else {
-                Some(DisplayList::from_binary(&bytes)?)
+                Some(Arc::new(DisplayList::from_binary(&bytes)?))
             };
             fresh.push((n, h, dl));
         }
@@ -535,7 +547,7 @@ mod install_tests {
         page(2, 200);
         assert_eq!(s.install(&cap(2), vec![], 1).unwrap(), vec![1, 2]);
         // page 1 is unchanged and keeps its list (the marker shows it was not parsed again)
-        s.pages.get_mut(&1).unwrap().depth = 7;
+        Arc::make_mut(s.pages.get_mut(&1).unwrap()).depth = 7;
         page(2, 250);
         assert_eq!(s.install(&cap(2), vec![], 2).unwrap(), vec![2]);
         assert_eq!(s.pages[&1].depth, 7);

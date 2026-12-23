@@ -75,6 +75,9 @@ The integration tests in `crates/rtex-core/tests/`:
 | `math_owners.rs` | opt-in glyph/field ownership, empty fields, output identity, live edits and export |
 | `export.rs` | export equals a clean build; errors are reported |
 
+`crates/rtex-core/src/session/install_race.rs` types while layouts are being installed (it stops the
+install at the point where edits can run, which the public API cannot).
+
 ## Fixtures and the `rtex` command
 
 ```sh

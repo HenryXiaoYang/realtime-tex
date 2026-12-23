@@ -458,7 +458,9 @@ mod tests {
 
     #[test]
     fn direct_reader_splits_frames_and_reports_the_end_once() {
-        let (r, w) = nix::unistd::pipe2(nix::fcntl::OFlag::O_NONBLOCK).unwrap();
+        // close-on-exec: an engine another test starts must not hold the write end open
+        let flags = nix::fcntl::OFlag::O_NONBLOCK | nix::fcntl::OFlag::O_CLOEXEC;
+        let (r, w) = nix::unistd::pipe2(flags).unwrap();
         let mut w = File::from(w);
         let mut rd = direct::Reader::new(File::from(r));
         assert!(matches!(rd.try_recv(), Err(TryRecvError::Empty)));
