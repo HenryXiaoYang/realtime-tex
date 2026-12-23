@@ -8,6 +8,8 @@ return function(C, params)
 local GLYPH, WHATSIT, WHATSITS = node.id("glyph"), node.id("whatsit"), node.whatsits()
 local FLAGGED = {}
 for _, name in ipairs({ "ins", "mark", "adjust", "dir", "hlist", "vlist", "rule", "math" }) do FLAGGED[node.id(name)] = name end
+local MMODE
+for k, v in pairs(tex.getmodevalues()) do if v == "math" then MMODE = k end end
 local function scan_flags(head)
   local flags, glyphs = {}, 0
   for _, t, sub in node.direct.traverse(node.direct.todirect(head)) do
@@ -29,6 +31,7 @@ function C.pre_linebreak(head, groupcode)
   local seq = C.seq
   local nest = tex.nest.ptr
   local p = { seq = seq, groupcode = groupcode, nest = nest, end_line = tex.inputlineno, file = status.filename }
+  if nest > 1 and tex.nest[1].mode == MMODE then p.display = true end
   p.ints, p.dims, p.glues = params()
   p.parshape = tex.parshape
   p.everypar = tex.gettoks("everypar")
