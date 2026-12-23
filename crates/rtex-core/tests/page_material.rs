@@ -86,6 +86,18 @@ fn paragraphs_in_a_display_are_rows() {
     }
 }
 
+/// Old classes (mn2e) print the marks of `\thanks` and of footnotes with two definitions of
+/// `\@makefnmark`, and switch in `\maketitle`.
+#[test]
+fn a_footnote_mark_changed_by_the_title_reaches_the_live_engine() {
+    let main = "\\documentclass{article}\n\\makeatletter\n\
+        \\renewcommand\\maketitle{\\renewcommand\\@makefnmark{[\\@thefnmark]}}\n\\makeatother\n\
+        \\begin{document}\n\\maketitle\n\nWords\\footnote{Note.} and more.\n\\end{document}\n";
+    if let Some(units) = check("fnmark", main, &[], &["par:"]) {
+        assert!(units.iter().all(|u| u.verdict.is_some()), "{units:?}");
+    }
+}
+
 /// `\renewcaptionname` acts from where it stands: the captions before it keep the old word.
 #[test]
 fn caption_names_changed_in_the_body_reach_the_live_engine() {
