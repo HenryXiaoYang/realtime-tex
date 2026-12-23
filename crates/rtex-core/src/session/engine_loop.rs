@@ -211,11 +211,9 @@ impl EngineLoop {
         wanted_gen: u64,
     ) -> bool {
         let s = self.s.clone();
-        if link.context_rev_sent != req.versions.context_revision {
-            link.contexts_sent.clear();
-            link.context_rev_sent = req.versions.context_revision;
-        }
-        if link.contexts_sent.contains(&req.seq) {
+        if link.context_rev_sent == req.versions.context_revision
+            && link.contexts_sent.contains(&req.seq)
+        {
             return true;
         }
         let ctx = match req.ctx.take() {
@@ -225,6 +223,7 @@ impl EngineLoop {
                 let layout = s.layout.lock();
                 layout.unit(req.par_id).map(|eu| {
                     req.seq = eu.uid;
+                    req.versions.context_revision = layout.context_revision;
                     eu.context_json()
                 })
             }
@@ -241,6 +240,12 @@ impl EngineLoop {
             });
             return false;
         };
+        // after the lookup, which may have moved the request to a newer layout: the same id is
+        // another unit's there
+        if link.context_rev_sent != req.versions.context_revision {
+            link.contexts_sent.clear();
+            link.context_rev_sent = req.versions.context_revision;
+        }
         if link.contexts_sent.contains(&req.seq) {
             // the lazy lookup mapped to a context already installed
             return true;
