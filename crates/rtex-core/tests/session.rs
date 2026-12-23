@@ -1191,6 +1191,88 @@ fn title_block_is_live() {
     s.close();
 }
 
+/// A macro defined next to typeset text (after an `\end{…}`, inside a paragraph) has the meaning
+/// it has at each unit; the pass that follows a changed definition brings the new one.
+#[test]
+fn definitions_next_to_text_reach_the_server() {
+    if rtex_core::texlive::TexLive::discover().is_err() {
+        eprintln!("SKIP: no lualatex");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("rtex-session-{}-unitdefs", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(
+        project.join("main.tex"),
+        "\\documentclass{article}\n\\newenvironment{intro}{\\itshape}{\\par}\n\
+         \\newcommand{\\own}[2][,]{#2#1}\n\\begin{document}\n\
+         \\begin{intro}\nAn introduction.\n\\end{intro}\n\\DeclareRobustCommand*\\kw[1]{\\textbf{#1}}\n\n\
+         First user of \\kw{a macro}.\n\n\
+         Adding \\newcommand{\\twice}[1]{#1 #1} inside, \\twice{word}.\n\n\
+         Second user of \\twice{another}.\n\n\
+         \\newcommand{\\third}{own}\nThird user of its \\third.\n\n\
+         Before, \\own{small} \\own[;]{small}.\n\n\
+         Redefining \\renewcommand{\\own}[2][:]{(#2)#1} it.\n\n\
+         After, \\own{small} \\own[;]{small}.\n\\end{document}\n",
+    )
+    .unwrap();
+    let mut cfg = SessionConfig::new(&project, "main.tex");
+    cfg.build_dir = root.join("build");
+    cfg.debounce = Duration::from_millis(50);
+    let s = Session::open(cfg).unwrap();
+    wait_layout(&s);
+    let insert = |after: &str, text: &str| {
+        let pos = s.document_text("main.tex").unwrap().find(after).unwrap() + after.len();
+        let edit = Edit {
+            start_byte: pos,
+            end_byte: pos,
+            text: text.into(),
+        };
+        s.apply_edit("main.tex", edit).unwrap()
+    };
+    // the glyphs of the live result, or why there is none
+    let live = |after: &str, text: &str| -> Result<usize, Vec<String>> {
+        let r = insert(after, text);
+        assert_eq!(r.routed, "fast", "{after}: {:?}", r.reasons);
+        let (ev, _) = wait(&s, 60, |e| match e {
+            Event::ParagraphUpdate { edit_id, .. } | Event::BackgroundScheduled { edit_id, .. } => {
+                *edit_id == r.edit_id
+            }
+            _ => false,
+        });
+        match ev.unwrap() {
+            Event::ParagraphUpdate { status, dl, .. } if status == "ok" => Ok(dl.glyph_count()),
+            Event::BackgroundScheduled { reasons, .. } => Err(reasons),
+            other => panic!("{other:?}"),
+        }
+    };
+    let glyphs = |typeset: &str| Ok(typeset.replace(' ', "").chars().count());
+    for (unit, typeset) in [
+        ("First", "Firstx user of a macro."),
+        ("Adding", "Addingx inside, word word."),
+        ("Second", "Secondx user of another another."),
+        ("Third", "Thirdx user of its own."),
+        ("Before", "Beforex, small, small;."),
+        ("After", "Afterx, (small): (small);."),
+    ] {
+        assert_eq!(live(unit, "x"), glyphs(typeset), "{unit}");
+    }
+    let r = insert("{#1 #1", "!");
+    assert_eq!(r.routed, "fast", "{:?}", r.reasons);
+    let (ev, _) = wait(
+        &s,
+        60,
+        |e| matches!(e, Event::LayoutUpdate { versions, .. } if versions.source_revision >= r.source_revision),
+    );
+    assert!(ev.is_some(), "a pass after the changed definition");
+    assert_eq!(
+        live("Second", "x"),
+        glyphs("Secondxx user of another another!.")
+    );
+    s.close();
+}
+
 /// Definitions and settings after \begin{document} reach the fast server (loaded with the
 /// preamble); editing them is a preamble change.
 #[test]

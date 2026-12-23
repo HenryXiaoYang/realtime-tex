@@ -27,7 +27,7 @@ pub use engine::{check_engine, check_engine_unit, everypar_allowed};
 pub use lex::strip_comments;
 pub use policy::Policy;
 pub use reason::{is_vocabulary_reason, Reason, UnitShape};
-pub use setup::{setup_prefix, setup_statements, SETUP_MACROS};
+pub use setup::{definitions_changed, setup_prefix, setup_statements, SETUP_MACROS};
 pub use shape::{content_start, has_content, labels_only, runs_into_title, vertical_prefix_len};
 pub use vocab_envs::{AMSMATH_DISPLAY_ENVS, DISPLAY_ENVS, FLOAT_ENVS};
 

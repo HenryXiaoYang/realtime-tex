@@ -12,6 +12,7 @@ local dl = dofile(kpse.find_file("rtex-dl.lua", "lua") or "rtex-dl.lua")
 -- picture cache mechanics shared with the live server (rtex-pic.lua, rtex-pic.tex)
 local P = dofile(kpse.find_file("rtex-pic.lua", "lua") or "rtex-pic.lua")
 local counters = dofile(kpse.find_file("rtex-counters.lua", "lua") or "rtex-counters.lua")
+local macros = dofile(kpse.find_file("rtex-macros.lua", "lua") or "rtex-macros.lua")
 
 local INT_PARAMS = { "looseness", "tolerance", "pretolerance", "hyphenpenalty", "exhyphenpenalty",
   "adjdemerits", "doublehyphendemerits", "finalhyphendemerits", "linepenalty", "lastlinefit",
@@ -102,36 +103,22 @@ end
 -- form appears once; tracked like a macro, it is replayed per unit (and reset after each
 -- compile) by the server.
 local gls_labels = {}
--- \iftrue / \iffalse for a switch made by \newif, \relax for a name \let to it (token.get_meaning
--- has no meaning for a primitive); nil otherwise
-local IFTRUE, IFFALSE
-local function if_meaning(name)
-  local ok, t = pcall(token.create, name)
-  if ok and t and t.cmdname == "relax" then return "\\relax" end
-  if not ok or not t or t.cmdname ~= "if_test" then return nil end
-  IFTRUE = IFTRUE or token.create("iftrue")
-  IFFALSE = IFFALSE or token.create("iffalse")
-  if t.mode == IFTRUE.mode then return "\\iftrue" elseif t.mode == IFFALSE.mode then return "\\iffalse" end
-  return nil
-end
-local function meaning(name)
-  if token.get_meaning then
-    local ok, m = pcall(token.get_meaning, name)
-    if ok and m then return m end
-  end
-  local ok, b = pcall(token.get_macro, name)
-  if ok and b then return "->" .. b end
-  return if_meaning(name)
-end
 local function scan_definitions(path, seen, depth)
   if depth > 6 then return end
-  local f = io.open(path, "r")
+  -- \input{plot.tikz} reads plot.tikz when there is no plot.tikz.tex
+  local f = io.open(path, "r") or io.open((path:gsub("%.tex$", "")), "r")
   if not f then return end
   local text = f:read("*a")
   f:close()
+  if not text then return end -- a folder with that name
   -- strip comments (unescaped % to end of line)
   text = text:gsub("\\%%", "\0"):gsub("%%[^\n]*", ""):gsub("%z", "\\%%")
-  for name in text:gmatch("\\re?newcommand%*?%s*{?\\(%a+)") do seen[name] = true end
+  -- a \newcommand of the preamble keeps its meaning unless one of the others changes it
+  for name in text:gmatch("\\newcommand%*?%s*{?\\(%a+)") do
+    if not macros.meaning(name) then seen[name] = true end
+  end
+  for name in text:gmatch("\\renewcommand%*?%s*{?\\(%a+)") do seen[name] = true end
+  for name in text:gmatch("\\DeclareRobustCommand%*?%s*{?\\(%a+)") do seen[name] = true end
   for name in text:gmatch("\\providecommand%*?%s*{?\\(%a+)") do seen[name] = true end
   for name in text:gmatch("\\[gex]?def%s*\\(%a+)") do seen[name] = true end
   for name in text:gmatch("\\let%s*\\(%a+)") do seen[name] = true end
@@ -153,10 +140,12 @@ local function scan_definitions(path, seen, depth)
       end
     end
   end
-  if has("\\input") then
-    for sub in text:gmatch("\\input%s*{([^}]*)}") do
-      local sp = sub:match("%.tex$") and sub or (sub .. ".tex")
-      scan_definitions(sp, seen, depth + 1)
+  for _, cmd in ipairs({ "\\input", "\\subfile" }) do
+    if has(cmd) then
+      for sub in text:gmatch(cmd .. "%s*{([^}]*)}") do
+        local sp = sub:match("%.tex$") and sub or (sub .. ".tex")
+        scan_definitions(sp, seen, depth + 1)
+      end
     end
   end
   if has("\\include") then
@@ -169,7 +158,8 @@ local function macro_delta()
   local d = {}
   for i = 1, #tracked_macros do
     local n = tracked_macros[i]
-    local m = meaning(n)
+    -- a definition local to a group is gone after it
+    local m = macros.meaning(n) or (prev_macros[n] and "undefined")
     if m and prev_macros[n] ~= m then d[n] = m; prev_macros[n] = m end
   end
   return d

@@ -6,6 +6,7 @@
 -- Returns a function that takes the server table S, defines S.fingerprint and friends on it,
 -- and returns what rtex-serve.lua uses directly.
 local format = string.format
+local macros = dofile(kpse.find_file("rtex-macros.lua", "lua") or "rtex-macros.lua")
 
 return function(S)
 -- Engine-state fingerprint ------------------------------------------------------------------
@@ -80,41 +81,11 @@ S.counter_base = {}
 S.counter_reg = {}
 S.the_base = {}
 -- idle meanings of the macros the capture reports (looked up lazily)
--- \iftrue / \iffalse for a \newif switch (no token.get_meaning for a primitive), else nil
-local IFTRUE, IFFALSE
-local function if_meaning(name)
-  local ok, t = pcall(create, name)
-  if not ok or not t or t.cmdname ~= "if_test" then return nil end
-  IFTRUE = IFTRUE or create("iftrue")
-  IFFALSE = IFFALSE or create("iffalse")
-  if t.mode == IFTRUE.mode then return "\\iftrue" elseif t.mode == IFFALSE.mode then return "\\iffalse" end
-  return nil
-end
-S.if_meaning = if_meaning
 S.macro_base = setmetatable({}, { __index = function(t, name)
-  local m = nil
-  if token.get_meaning then
-    local ok, mm = pcall(token.get_meaning, name)
-    if ok then m = mm end
-  end
-  if m == nil then
-    local ok, b = pcall(token.get_macro, name)
-    m = ok and b and ("->" .. b) or if_meaning(name) or false
-  end
+  local m = macros.meaning(name) or false
   rawset(t, name, m)
   return m
 end })
--- token.get_meaning gives "#1#2->body" (no "macro:" prefix, no \long): rebuild the
--- definition as \def\name#1#2{body}, \long when the server's current meaning is a long macro
--- or the name is undefined here (\newcommand defines long macros); nil when not a macro meaning
-function S.def_from_meaning(name, m)
-  local params, body = m:match("^(.-)%->(.*)$")
-  if not params then return nil end
-  local pre = "\\long"
-  local ok, t = pcall(create, name)
-  if ok and t and t.cmdname == "call" then pre = "" end
-  return pre .. "\\def\\" .. name .. params .. "{" .. body .. "}"
-end
 
 -- Contexts are preprocessed when installed: parameter tables become flat arrays, and the
 -- NFSS selection string is built once.
@@ -161,8 +132,7 @@ local function install_context(id, ctx)
   end
   table.sort(mnames)
   for _, k in ipairs(mnames) do
-    local d = ctx.macros[k] == "\\relax" and "\\let\\" .. k .. "\\relax "
-      or S.def_from_meaning(k, ctx.macros[k])
+    local d = macros.definition(k, ctx.macros[k])
     if d then extra[#extra + 1] = d end
   end
   -- \newif switches (glossaries' first-use \ifglo@<label>@flag): their value at the unit,
