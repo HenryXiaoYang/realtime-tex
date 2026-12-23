@@ -58,6 +58,33 @@ fn a_float_inside_a_paragraph_is_not_live() {
     );
 }
 
+/// The last paragraph of an `\\input` file goes on after it unless something ends it there.
+#[test]
+fn a_paragraph_that_leaves_its_file_is_not_live() {
+    let main = "\\documentclass{article}\n\\begin{document}\n\\input{a} and more of it.\n\n\
+        \\input{b.1}\n\nA paragraph.\n\n\\input{c} % the file\n\\input{d}\n\\clearpage\n\n\
+        \\input{e}\n\\section{A heading}\n\\end{document}\n";
+    let text = |f: &str| format!("First of {f}.\n\nLast of {f}.\n");
+    let texts = ["a", "b", "c", "d", "e"].map(text);
+    let names = ["a.tex", "b.1.tex", "c.tex", "d.tex", "e.tex"];
+    let mut files = vec![("main.tex", main)];
+    files.extend(names.into_iter().zip(texts.iter().map(String::as_str)));
+    let Some(units) = common::units("leaves-file", &files, &[]) else {
+        return;
+    };
+    let differing = differing(&units);
+    assert!(
+        differing.is_empty(),
+        "differ from the full run: {differing:?}"
+    );
+    let split: Vec<&str> = units
+        .iter()
+        .filter(|u| u.reasons.contains(&Reason::SplitParagraph))
+        .map(|u| u.source.lines().next().unwrap())
+        .collect();
+    assert_eq!(split, ["Last of a.", "Last of c."], "{units:?}");
+}
+
 /// The text after the float has no unit of its own: it is not a new paragraph either, to be set
 /// with the settings of its neighbour.
 #[test]

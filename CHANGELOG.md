@@ -66,6 +66,8 @@
     below it;
   - an edit made just before a new layout arrived could be typeset with another paragraph's
     context until the next layout.
+  - the last paragraph of an `\input` file lost what follows it in the file read next. It now
+    waits for the full compile (`SplitParagraph`) unless that starts a new paragraph.
 - A figure whose file was overwritten while the document is open went back to its old size and
   picture at the next live edit in its paragraph, also after a full compile, until the live
   engine restarted. Live compiles now read an overwritten file again (found with

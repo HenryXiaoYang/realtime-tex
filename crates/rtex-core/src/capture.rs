@@ -82,6 +82,10 @@ pub struct CapturedUnit {
     pub begin_line: i64,
     #[serde(default)]
     pub end_line: Option<i64>,
+    /// The file of `end_line` when it is not `file`: an `\input` file's last paragraph goes on
+    /// after it.
+    #[serde(default)]
+    pub end_file: Option<String>,
     #[serde(default)]
     pub nest: i64,
     #[serde(default)]

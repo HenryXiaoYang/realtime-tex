@@ -313,6 +313,8 @@ local function unit_close()
   local u = C.cur
   if not u then return end
   u.end_line = tex.inputlineno
+  -- an \input file's last paragraph goes on after it
+  if status.filename ~= u.file then u.end_file = status.filename end
   -- counters the unit advanced (values at its end that differ from its start): the session
   -- compares them with what a fast compile of the unit advances
   local now = read_counters()
