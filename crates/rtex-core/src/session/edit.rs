@@ -312,6 +312,11 @@ impl Session {
             let wanted: Vec<String> = files
                 .values()
                 .flat_map(|fb| crate::document::input_targets(&fb.text))
+                .map(|t| {
+                    crate::document::tex_file(t, |f| {
+                        files.contains_key(f) || self.shared.cfg.project_root.join(f).is_file()
+                    })
+                })
                 .filter(|t| !files.contains_key(t))
                 .collect();
             if wanted.is_empty() || files.len() > 256 {

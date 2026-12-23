@@ -5,8 +5,9 @@ use super::{FileBuf, IdAllocator, ParaId, SpanKind};
 use std::ops::Range;
 
 /// `\input{…}`,`\include{…}` and `\subfile{…}` commands in `text` (outside comments), as
-/// (byte range of the command, project-relative target with a `.tex` extension). Absolute
-/// paths, `..`, and names built from macros are skipped.
+/// (byte range of the command, project-relative target with a `.tex` extension, or as written
+/// when the name holds a dot: see `tex_file`). Absolute paths, `..`, and names built from macros
+/// are skipped.
 pub(crate) fn find_inputs(text: &str) -> Vec<(Range<usize>, String, &'static str)> {
     let b = text.as_bytes();
     let mut out = Vec::new();
@@ -55,7 +56,10 @@ pub(crate) fn find_inputs(text: &str) -> Vec<(Range<usize>, String, &'static str
                     continue;
                 };
                 i = end.max(i);
-                if let Some(t) = normalize_input_target(arg) {
+                if let Some(mut t) = normalize_input_target(arg) {
+                    if name == "include" && !t.ends_with(".tex") {
+                        t.push_str(".tex"); // \include reads no other file
+                    }
                     let kind = match name {
                         "input" => "input",
                         "include" => "include",
@@ -90,6 +94,17 @@ pub(super) fn normalize_input_target(arg: &str) -> Option<String> {
     })
 }
 
+/// The file TeX reads for a target of `find_inputs`: `t.tex` when it exists, before `t` itself
+/// (`\input{chap.01}` reads `chap.01.tex`).
+pub(crate) fn tex_file(t: String, exists: impl Fn(&str) -> bool) -> String {
+    let with_ext = format!("{t}.tex");
+    if !t.ends_with(".tex") && exists(&with_ext) {
+        with_ext
+    } else {
+        t
+    }
+}
+
 /// Files `text` pulls in with `\input`/`\include`/`\subfile`, normalised to project-relative
 /// paths with a `.tex` extension, in order of appearance.
 pub fn input_targets(text: &str) -> Vec<String> {
@@ -106,7 +121,7 @@ pub fn inputted_files(
         .values()
         .flat_map(|t| find_inputs(t))
         .filter(|(_, _, kind)| *kind == "input" || *kind == "subfile")
-        .map(|(_, t, _)| t)
+        .map(|(_, t, _)| tex_file(t, |f| texts.contains_key(f)))
         .collect()
 }
 
@@ -123,6 +138,7 @@ pub fn load_project_files(
     let mut queue = input_targets(&main_text);
     files.insert(main.to_string(), main_text);
     while let Some(rel) = queue.pop() {
+        let rel = tex_file(rel, |f| root.join(f).is_file());
         if files.contains_key(&rel) || files.len() > 256 {
             continue;
         }
@@ -143,6 +159,7 @@ pub fn transitive_inputs(
     let mut seen = std::collections::BTreeSet::new();
     let mut queue = input_targets(text);
     while let Some(rel) = queue.pop() {
+        let rel = tex_file(rel, |f| files.contains_key(f));
         if !files.contains_key(&rel) || !seen.insert(rel.clone()) {
             continue;
         }
@@ -162,6 +179,7 @@ pub fn expand_inputs(text: &str, files: &std::collections::BTreeMap<String, Stri
         let mut out = String::with_capacity(text.len());
         let mut last = 0;
         for (range, target, _) in find_inputs(text) {
+            let target = tex_file(target, |f| files.contains_key(f));
             if let Some(t) = files.get(&target) {
                 out.push_str(&text[last..range.start]);
                 out.push_str(&go(t, files, depth + 1));
