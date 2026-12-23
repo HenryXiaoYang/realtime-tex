@@ -210,3 +210,45 @@ fn a_shape_set_in_the_source_is_not_kept() {
     let r = d.s.apply_edit("main.tex", edit).unwrap();
     assert_eq!(lines(r.edit_id), 3);
 }
+
+/// How many lines of a new paragraph beside a wrapfig figure are short is known after a pass only.
+#[test]
+fn a_new_paragraph_beside_a_figure_waits() {
+    let words = "ordinary words that fill the lines ".repeat(5);
+    let main = format!(
+        "\\documentclass{{article}}\n\\IfFileExists{{wrapfig.sty}}{{\\usepackage{{wrapfig}}}}{{}}\n\
+         \\begin{{document}}\nBefore it, {words}.\n\n\
+         \\begin{{wrapfigure}}{{r}}{{0.5\\textwidth}}\n\\rule{{3cm}}{{5cm}}\n\\end{{wrapfigure}}\n\n\
+         First, {words}.\n\nSecond, {words}.\n\nAfter it, {words}{words}{words}{words}.\n\n\
+         Plain, {words}.\n\nLast, {words}.\n\\end{{document}}\n"
+    );
+    let Some(d) = open("wrapfig", &main) else {
+        return;
+    };
+    if std::fs::read_to_string(d.root.join("build/bg/main.log"))
+        .is_ok_and(|l| l.contains("wrapfigure undefined"))
+    {
+        eprintln!("SKIP: no wrapfig.sty");
+        return;
+    }
+    let route = |needle: &str, text: &str| {
+        let at = main.find(needle).unwrap();
+        let edit = Edit {
+            start_byte: at,
+            end_byte: at,
+            text: text.into(),
+        };
+        let r = d.s.apply_edit("main.tex", edit).unwrap();
+        (r.routed, r.reasons)
+    };
+    // from the end, so that the places in `main` stay right
+    assert_eq!(route("Last,", "New one.\n\n").0, "fast");
+    for needle in ["Second,", "First,"] {
+        let (routed, reasons) = route(needle, "New one.\n\n");
+        assert_eq!(routed, "background", "{needle} {reasons:?}");
+        assert!(
+            reasons.iter().any(|r| r.contains("parshape")),
+            "{reasons:?}"
+        );
+    }
+}

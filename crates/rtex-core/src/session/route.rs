@@ -6,6 +6,7 @@ use super::events::*;
 use super::live::*;
 use super::state::*;
 use super::{first_line_of, reason_str, Session};
+use crate::capture::CapturedParagraph;
 use crate::document::{FileBuf, ParaId, Revision, Span, SpanKind};
 use crate::eligibility::{
     check_engine_unit, classify_source_with, everypar_allowed, runs_into_title, Policy, Reason,
@@ -321,6 +322,21 @@ impl Session {
         if fb.spans[between].iter().any(|sp| fb.leaves_env_open(sp)) {
             return Err(Reason::UnbalancedEnvironment);
         }
+        // beside a wrapfig figure: how many of the new paragraph's lines are short is not known
+        let unit = |sp: &Span| layout.unit(sp.id);
+        let mut around = [
+            Some(eu),
+            fb.spans[..idx].iter().rev().find_map(unit),
+            fb.spans[idx + 1..].iter().find_map(unit),
+        ]
+        .into_iter()
+        .flatten();
+        let short = |p: &CapturedParagraph| p.line_widths() > 1;
+        if around
+            .any(|u| u.flags.contains_key("parshape") || u.first_para.as_ref().is_some_and(short))
+        {
+            return Err(Reason::EngineFlag("parshape=1".into()));
+        }
         // the anchor: the nearest span before with rows, whatever its kind, or one live on a
         // borrowed context (a split's halves are routed in document order within one edit: the
         // second chains onto the first before its result exists; the engine delivers them in
@@ -353,7 +369,6 @@ impl Session {
         } else {
             String::new()
         });
-        json["parshape"] = serde_json::Value::Null;
         json["nobreak"] = serde_json::Value::Bool(after_heading);
         json["afterindent"] = serde_json::Value::Bool(false);
         json["noskipsec"] = serde_json::Value::Bool(false);
