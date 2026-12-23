@@ -199,7 +199,7 @@ impl LayoutStore {
     /// the fast box's own coordinates. Within a page column the rows keep the fast box's
     /// geometry, anchored at the column's first placed row (one fragment per page column); rows beyond the cached placements continue on the
     /// last page (`approximate`). Returns None when the unit has no placement; the bool says
-    /// whether the pagination is stale (row count differs from the layout).
+    /// whether the pagination is stale (the row count or the height differs from the layout).
     pub fn fragments(&self, id: ParaId, rows: &[(Sp, Sp)]) -> Option<(Vec<Fragment>, bool)> {
         let eu = self.unit(id)?;
         let placements: &Vec<Placement> = &eu.captured.placements;
@@ -228,6 +228,14 @@ impl LayoutStore {
                 baselines.push(anchor.y + (ry - ay));
                 i += 1;
             }
+            // the material below keeps its place when the height did not change. The lines of one
+            // paragraph are rigid; the glue around a display or between paragraphs also stretches
+            // to fill the page, by less than half a line on a page that is not very loose
+            let column = &placements[first..i];
+            let one_par = anchor.par != 0 && column.iter().all(|p| p.par == anchor.par);
+            let slack = if one_par { 0 } else { eu.baselineskip() / 2 };
+            let grown = (rows[i - 1].1 - ay) - (placements[i - 1].y - anchor.y);
+            stale |= grown.abs() > slack;
             let last_page_group = i >= placements.len();
             let mut approximate = false;
             if last_page_group {
