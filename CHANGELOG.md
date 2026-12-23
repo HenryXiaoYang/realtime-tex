@@ -84,6 +84,8 @@
   - text beside a `wrapfigure` was drawn as wide as the page, and the paragraph right after the
     figure lost the figure. That one, and lists or new paragraphs beside the figure, now wait for
     the full compile;
+  - text after `\selectlanguage` was typeset in the main language: quotes, shorthands, hyphenation
+    and `\today`;
   - an edit in the abstract of an `amsart` document, whose text `\maketitle` sets, left it empty
     until the full compile was done.
 - An edit answered `fast` could get no live result and no full compile: when the live engine did not
