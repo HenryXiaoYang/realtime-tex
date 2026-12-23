@@ -183,6 +183,10 @@ pub(super) fn handle_result(
     {
         return;
     }
+    if req.probe && cr.status == "error" {
+        demote_span(s, &req, "a TeX error in a unit whose last text had one");
+        return;
+    }
     let diagnostics: Vec<Diagnostic> = cr
         .errors
         .iter()

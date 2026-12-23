@@ -274,7 +274,7 @@ impl EngineLoop {
     pub(super) fn prove(
         &mut self,
         link: &mut parking_lot::MutexGuard<'_, EngineLink>,
-        req: FastRequest,
+        mut req: FastRequest,
         wanted_gen: u64,
     ) -> ProbeOutcome {
         let s = self.s.clone();
@@ -334,14 +334,6 @@ impl EngineLoop {
                                 "the unit redefines \\{}",
                                 cr.leaks.join(", \\")
                             ))
-                        } else if cr.status == "error" {
-                            ProbeVerdict::Mismatch(format!(
-                                "probe compile failed: {}",
-                                cr.errors
-                                    .first()
-                                    .and_then(|e| e.message.clone())
-                                    .unwrap_or_default()
-                            ))
                         } else {
                             let layout = s.layout.lock();
                             if layout.layout_version != lv {
@@ -351,12 +343,21 @@ impl EngineLoop {
                                 parking_lot::MutexGuard::unlocked(link, || requeue(req));
                                 return ProbeOutcome::Done;
                             }
-                            match &cr.dl {
-                                Some(dl) => match layout.probe_check(req.par_id, dl) {
-                                    Ok(()) => ProbeVerdict::Verified,
-                                    Err(why) => ProbeVerdict::Mismatch(why),
-                                },
-                                None => ProbeVerdict::Mismatch("probe produced no box".into()),
+                            let rows = match &cr.dl {
+                                Some(dl) => layout.probe_check(req.par_id, dl),
+                                None => Err("probe produced no box".into()),
+                            };
+                            match rows {
+                                Ok(()) if cr.status == "error" => ProbeVerdict::Recovered,
+                                Ok(()) => ProbeVerdict::Verified,
+                                Err(_) if cr.status == "error" => ProbeVerdict::Mismatch(format!(
+                                    "probe compile failed: {}",
+                                    cr.errors
+                                        .first()
+                                        .and_then(|e| e.message.clone())
+                                        .unwrap_or_default()
+                                )),
+                                Err(why) => ProbeVerdict::Mismatch(why),
                             }
                         }
                     }
@@ -373,7 +374,11 @@ impl EngineLoop {
             }
         };
         match verdict {
-            ProbeVerdict::Verified => ProbeOutcome::Send(req),
+            ProbeVerdict::Verified => {
+                req.probe = false;
+                ProbeOutcome::Send(req)
+            }
+            ProbeVerdict::Recovered => ProbeOutcome::Send(req),
             ProbeVerdict::Mismatch(why) => {
                 parking_lot::MutexGuard::unlocked(link, || demote_span(&s, &req, &why));
                 ProbeOutcome::Done

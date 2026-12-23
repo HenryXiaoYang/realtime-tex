@@ -68,6 +68,7 @@ impl Session {
                         .probe_for(span.id, layout.layout_version);
                     match verdict {
                         Some(ProbeVerdict::Verified) => {}
+                        Some(ProbeVerdict::Recovered) => probe = true,
                         Some(ProbeVerdict::Mismatch(why)) | Some(ProbeVerdict::Leak(why)) => {
                             reasons.push(format!("unverified: {why}"))
                         }

@@ -31,7 +31,9 @@ This page lists what falls on which side. [how-it-works.md](how-it-works.md) exp
 In the default **probe** mode, any unit that is sound in shape can go live, even if it uses
 commands rtex has never heard of. The first time you edit it after a layout, rtex typesets its
 old text once and compares the result with the page. If they match exactly, your edits go live.
-If not, the unit waits for the pass and you are told why.
+If not, the unit waits for the pass and you are told why. If the old text had a TeX error (the
+pass ran while you were typing a command), it is compared all the same, and an edit goes live
+once it compiles without an error.
 
 ## Updates after the background pass
 
