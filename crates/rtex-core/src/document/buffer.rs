@@ -97,6 +97,22 @@ impl FileBuf {
             ])
     }
 
+    /// The environments an edit touches, each with whether a blank line follows it: the
+    /// paragraph after a list gets its indent from that line (`\@endpe`).
+    pub(crate) fn breaks_after_envs(&self, edit: &Edit) -> Vec<(ParaId, bool)> {
+        let ends = self.spans.iter().skip(1).map(|sp| sp.range.start);
+        self.spans
+            .iter()
+            .zip(ends.chain([self.text.len()]))
+            .filter(|(sp, _)| {
+                sp.kind == SpanKind::Env
+                    && sp.range.start <= edit.start_byte
+                    && edit.start_byte <= sp.range.end
+            })
+            .map(|(sp, next)| (sp.id, sp.range.end < next))
+            .collect()
+    }
+
     /// Apply a byte-range replacement, re-segment, and keep ids stable where the content did not
     /// change (before the edit by position, after it by content hash); the edited unit keeps its
     /// id when the edit maps one old unit to one new unit.
