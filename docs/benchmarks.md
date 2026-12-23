@@ -90,6 +90,14 @@ lost results on macOS, where polling missed frames
 itself. Measured on the 2026-11-06 VM against 0.0.6, that and cheaper per-keystroke bookkeeping
 brought one line on the 300-page book from 0.56 to 0.38 ms.
 
+### What these figures leave out
+
+They are the best case. `rtex bench` pauses the background passes, edits only paragraphs that can
+update live, changes one spot at a time and waits for each result before the next edit. When
+you write, the longest waits come from the other edits: the ones that show only after a
+[background pass](#background-passes), such as a new macro, or a unit that is
+[not live](live-editing.md).
+
 ## Background passes
 
 The time until the next layout arrives. A *pass* is one LuaLaTeX run with the capture package. A
