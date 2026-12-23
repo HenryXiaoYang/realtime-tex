@@ -2,11 +2,17 @@
 
 use super::{EngineUnit, LayoutStore, SnapshotSpan};
 use crate::capture::{CaptureResult, CapturedParagraph, CapturedUnit};
-use crate::document::{ParaId, Revision};
+use crate::document::{find_inputs, strip_comment, ParaId, Revision};
 use crate::eligibility::UnitShape;
 use rtex_dl::DisplayList;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
+
+/// The key of a file the capture names.
+fn project_file(name: &str) -> String {
+    let file = crate::paths::key(name);
+    file.trim_start_matches("./").to_string()
+}
 
 /// The capture reports physical input lines. When source spans share a line, use the
 /// captured unit's kind and name to require a unique match.
@@ -46,6 +52,33 @@ fn source_span(u: &CapturedUnit, file: &str, snapshot: &[SnapshotSpan]) -> Optio
         .iter()
         .find(|s| s.file == file && s.last_line + 1 == u.begin_line)
         .map(|s| s.id)
+}
+
+/// Whether the last paragraph of `file` goes on with the text of `to`, the span it ended in,
+/// which has the `\input` of `file` or is in the file read next.
+fn goes_on_in(file: &str, to: &SnapshotSpan) -> bool {
+    if matches!(to.shape, Some(UnitShape::Heading(_))) {
+        return false;
+    }
+    let inputs = find_inputs(&to.text);
+    let this = |t: &str| t == file || file.strip_suffix(".tex") == Some(t);
+    let Some((input, ..)) = inputs.iter().rfind(|(_, t, _)| this(t)) else {
+        return true;
+    };
+    let rest = to.text[input.end..]
+        .lines()
+        .map(|l| strip_comment(l).trim())
+        .find(|l| !l.is_empty());
+    rest.is_some_and(|rest| {
+        let command = rest.strip_prefix('\\').unwrap_or_default();
+        let name = command.split(|c: char| !c.is_ascii_alphabetic()).next();
+        // these end it; \clearpage and the like are often on the next line
+        !matches!(
+            name,
+            Some("par" | "end" | "newpage" | "clearpage" | "cleardoublepage" | "appendix")
+                | Some("bibliography" | "printbibliography")
+        )
+    })
 }
 
 impl LayoutStore {
@@ -126,9 +159,7 @@ impl LayoutStore {
             cap.json.paragraphs.iter().map(|p| (p.seq, p)).collect();
         let mut per_span_count: HashMap<ParaId, usize> = HashMap::new();
         for u in &cap.json.units {
-            let file = u.file.clone().unwrap_or_else(|| "./main.tex".into());
-            let file = crate::paths::key(&file);
-            let file = file.trim_start_matches("./").to_string();
+            let file = project_file(u.file.as_deref().unwrap_or("./main.tex"));
             let span = source_span(u, &file, snapshot);
             if let Some(id) = span {
                 *per_span_count.entry(id).or_default() += 1;
@@ -207,6 +238,7 @@ impl LayoutStore {
             let mut members = Vec::new();
             let mut flags: BTreeMap<String, i64> = BTreeMap::new();
             let mut end_line = None;
+            let mut end_file = None;
             let mut group = None;
             let mut uids = Vec::new();
             let mut advanced: BTreeMap<String, i64> = BTreeMap::new();
@@ -222,11 +254,13 @@ impl LayoutStore {
                     *flags.entry(k.clone()).or_default() += v;
                 }
                 end_line = u.captured.end_line.or(end_line);
+                end_file = u.captured.end_file.clone();
                 group = u.captured.group.clone();
                 uids.push(u.uid);
                 merged_away.push(*i);
             }
             let f = &mut self.units[*first];
+            f.captured.end_file = end_file;
             f.captured.group = group;
             f.captured.placements.extend(placements);
             for (k, p) in f.captured.placements.iter_mut().enumerate() {
@@ -273,7 +307,7 @@ impl LayoutStore {
                 continue;
             };
             let u = &mut self.units[i];
-            if u.captured.end_line <= Some(span.last_line) {
+            if u.captured.end_file.is_none() && u.captured.end_line <= Some(span.last_line) {
                 continue;
             }
             let Some(g) = u.captured.group.take() else {
@@ -294,9 +328,21 @@ impl LayoutStore {
     fn find_split_spans(&self, snapshot: &[SnapshotSpan]) -> HashSet<ParaId> {
         let mut split = HashSet::new();
         for (i, from) in snapshot.iter().enumerate() {
-            let Some(end) = self.unit(from.id).and_then(|u| u.captured.end_line) else {
+            let Some(unit) = self.unit(from.id).map(|u| &u.captured) else {
                 continue;
             };
+            let Some(end) = unit.end_line else {
+                continue;
+            };
+            if let Some(file) = unit.end_file.as_deref().map(project_file) {
+                let mut ended_in = snapshot.iter().filter(|to| {
+                    to.file == file && (to.first_line..=to.last_line + 1).contains(&end)
+                });
+                if ended_in.any(|to| goes_on_in(&from.file, to)) {
+                    split.insert(from.id);
+                }
+                continue;
+            }
             for to in snapshot[i + 1..].iter().take_while(|to| {
                 to.file == from.file && to.first_line <= end && self.unit(to.id).is_none()
             }) {
