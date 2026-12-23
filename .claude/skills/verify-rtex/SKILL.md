@@ -41,17 +41,17 @@ Read `features/README.md`, then the feature file that matches what you changed. 
 .claude/skills/verify-rtex/scripts/serve-edit.py $RUN --export build/verify-evidence/$RUN/session.pdf   # also export the edited buffer
 ```
 
-It starts `rtex serve` on the run's project with an empty session folder (`--reopen` keeps the last one), waits for the first settled layout, sends one `edit` command, waits for the `ParagraphUpdate`, sends `request_layout` and waits for that `LayoutUpdate`. It prints a one-line JSON verdict and exits 0 only when the paragraph came back `ok` with glyphs and a layout with at least one changed page arrived (and, with `--export`, the PDF was written, converged, and `main.tex` on disk did not change).
+It starts `rtex serve` on the run's project with an empty session folder (`--reopen` keeps the last one), waits for the first settled layout, sends one `edit` command, waits for the `ParagraphUpdate`, sends `request_layout` and waits for that `LayoutUpdate`. It prints a one-line JSON verdict and exits 0 only when the paragraph came back `ok` and the converged layout has the same rows for it, glyph for glyph (and, with `--export`, the PDF was written, converged, and `main.tex` on disk did not change).
 
-To drive a session by hand, write one JSON object per line to `rtex serve --project build/verify-run/$RUN/project --build build/verify-run/$RUN/session`: `{"cmd":"edit","path":"main.tex","start":N,"end":N,"text":"…"}` (byte offsets), `request_layout`, `status`, `spans`, `units`, `set_document`, `export_pdf`, `quit`. Events arrive on stdout with an `event` field (`EngineState`, `LayoutUpdate`, `ParagraphUpdate`, `BackgroundScheduled`, `Diagnostics`, `PdfExported`), replies with a `reply` field. `docs/embedding.md` describes each.
+To drive a session by hand, write one JSON object per line to `rtex serve --project build/verify-run/$RUN/project --build build/verify-run/$RUN/session`: `{"cmd":"edit","path":"main.tex","start":N,"end":N,"text":"…"}` (byte offsets), `request_layout`, `status`, `spans`, `units`, `set_document`, `export_pdf`, `quit`. Events arrive on stdout with an `event` field (`EngineState`, `LayoutUpdate`, `ParagraphUpdate`, `BackgroundScheduled`, `Diagnostics`, `PdfExported`), replies with a `reply` field. `docs/embedding.md` describes each, except `units`, which lists what the last layout knows of each unit. After an edit, skip `Stale` layouts: they can name the edit's revision without having the edit.
 
-To verify against your own document instead of the generated book, replace `build/verify-run/$RUN/project` with a copy of it before driving. Never point a run at a project folder someone is editing: a session writes `build/rtex/` inside the project.
+To verify against your own document instead of the generated book, replace `build/verify-run/$RUN/project` with a copy of it before driving. `rtexctl.sh launch` writes the generated book over it, so rebuild with `cargo build --release -p rtex-cli` or copy the document again after a launch. Never point a run at a project folder someone is editing: a session writes `build/rtex/` inside the project.
 
 ## Evidence
 
 Everything goes to `build/verify-evidence/$RUN/`:
 
-- `live-edit.json`: the verdict of `serve-edit.py` (routing, paragraph status, lines, glyphs, pages changed).
+- `live-edit.json`: the verdict of `serve-edit.py` (routing, paragraph status, lines, glyphs, whether they equal the layout, pages changed).
 - `transcript.jsonl`: every command sent and every event received, timestamped, display lists reduced to counts.
 - `serve.stderr.txt`: the session's stderr.
 - whatever a feature recipe adds (`export.pdf`, `export.txt`, `verify.txt`, `verify.json`).
@@ -60,9 +60,9 @@ Proof standards:
 
 - Drive `rtex serve` or the `rtex` command, as a host does. A passing `cargo test` is not a proof of user-visible behaviour.
 - Show the action and the result: the `sent` line and the events after it in `transcript.jsonl`.
-- For anything that changes what is typeset, also run the fidelity check in `features/fidelity.md`. A `ParagraphUpdate` with status `ok` says the engine answered, not that the glyphs are right.
-- `rtex serve` restores the last layout when it opens a build folder again (`restored: true`, `passes: 0`). That layout is not the result of a pass. Count only `restored: false` layouts as proof of a pass.
-- An edit that is routed `background` or `preamble` produces no `ParagraphUpdate`. That is a different feature (`features/background-layout.md`), not a pass of the live path.
+- For anything that changes what is typeset, also run the fidelity check in `features/fidelity.md`. A `ParagraphUpdate` with status `ok` says the engine answered, not that the glyphs are right. `equals_layout` in the verdict proves the one edit you made, `rtex verify` every live unit with the text it has in the file. A change to live edits needs both.
+- `rtex serve` restores the last layout when it opens a build folder again (`restored: true`, `passes: 0`). That layout is not the result of a pass. Count only layouts with `restored: false`, `compile` `Ok` and `convergence` `Converged` as proof of a pass.
+- An edit that is routed `background` or `preamble` produces no `ParagraphUpdate`. That is a different feature (`features/background-layout.md`), not a pass of the live path. With the reason `unchanged` (a blank line beside another, or the same text) no pass follows and no event comes.
 - A layout that ends `PassLimitReached` is not converged. Report it; do not treat it as success.
 
 ## Cleanup
@@ -86,7 +86,7 @@ Lua has no compiler, so a local that a move or a rename left behind becomes a gl
 .claude/skills/verify-rtex/scripts/lua-identity.sh $RUN HEAD build/verify-run/$RUN/project fixtures/corpus/*
 ```
 
-`lua-identity.sh` exits 1 on any difference and writes `lua-identity.txt` to the evidence folder. It compares page lists and up to three live display lists per project (`rtex probe`'s short, medium and long paragraph) exactly, and the units file with the build folder's name masked, because that file holds absolute source paths. `live lists 0` in a line means no live output was compared for that project. Also run `texlua tex/tests/run.lua`. A local that is reassigned (not just read) cannot be handed to another file by value: check for that before moving code between Lua files.
+`lua-identity.sh` exits 1 on any difference and writes `lua-identity.txt` to the evidence folder. It compares page lists and up to three live display lists per project (`rtex probe`'s short, medium and long paragraph) exactly, and the units file with the build folder's name masked, because that file holds absolute source paths. A run that stops without a line for a project means that `rtex verify` failed on it: read `build/verify-run/$RUN/lua-identity/<project>-new-verify.txt`. `live lists 0` in a line means no live output was compared for that project. Also run `texlua tex/tests/run.lua`. A local that is reassigned (not just read) cannot be handed to another file by value: check for that before moving code between Lua files.
 
 ## Helpers
 
@@ -97,4 +97,4 @@ Lua has no compiler, so a local that a move or a rename left behind becomes a gl
 
 ## Isolation
 
-Runs with different ids do not share state: each has its own project and build directory, and `rtex serve` uses no ports. Two sessions on the same project folder share `build/rtex/` and corrupt each other.
+Runs with different ids do not share state: each has its own project and build directory, and `rtex serve` uses no ports. Two sessions that use the same build folder corrupt each other. `serve-edit.py` gives each run its own; `rtex edit` and `rtex export` always use `build/rtex/` inside the project.
