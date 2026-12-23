@@ -97,8 +97,8 @@ after the current run and starts again from the new text and the auxiliary files
    node list to produce a display list. This is the same walk the capture package does on the
    real pages, so both produce identical output.
 4. **The result is placed.** rtex positions the new rows where the unit's rows were in the last
-   layout. If the unit now has more or fewer rows, the result says so (`pagination_stale`) and
-   a background pass is scheduled, because the text after it has to move.
+   layout. If the unit now has more or fewer rows, or another height, the result says so
+   (`pagination_stale`) and a background pass is scheduled, because the text after it has to move.
 5. **The host draws it** and replaces whatever the old version of that unit drew.
 
 A result that arrives after the text changed again is thrown away; only the newest version of
@@ -175,7 +175,8 @@ last one. Only page numbers and references may still change.
 
 ## Reopening a document
 
-By default each layout with pages is saved in the build folder: the page
+By default each layout with pages is saved in the build folder, except one from a compile that
+an edit cut short: the page
 lists, the unit records and the PDF as hard links, the auxiliary files, and the texts the pass
 compiled. A session that opens on the same build folder checks that nothing the layout depends
 on changed (the preamble, rtex and its TeX files, the TeX installation, the settings) and
@@ -211,7 +212,7 @@ Every layout update says how final it is:
 |---|---|
 | `Converged` | The auxiliary files stopped changing, nothing asked for a rerun, there were no errors, and you have not typed since the snapshot. This is what a clean LuaLaTeX build would produce. |
 | `Converging` | Another pass is needed and is already running. A layout restored from the previous session is `Converging` with `pass: 0` (and `restored: true`) until the first pass lands. |
-| `PassLimitReached` | Five passes did not settle (or a bibliography tool is missing). This is never reported as converged. |
+| `PassLimitReached` | Five passes did not settle, or the compile made no pages. This is never reported as converged. |
 | `Stale` | You edited while the pass ran; another pass is already scheduled. References and the table of contents may not have settled yet. |
 
 Separately, the compile status is `Ok`, `CompiledWithErrors` (pages were produced but the log

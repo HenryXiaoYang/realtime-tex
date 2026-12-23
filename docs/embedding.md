@@ -72,7 +72,7 @@ Other calls:
 
 | Call | Does |
 |---|---|
-| `request_layout()` | start a background pass now instead of after the debounce |
+| `request_layout()` | start a background pass after the debounce time, also when no edit needs one |
 | `pause_background(true/false)` | hold background passes, for example while the user is typing fast on battery; live updates continue |
 | `export_pdf(path)` | build a clean PDF (no capture package), report it with `PdfExported` |
 | `spans(path)` | the current split of a file into units: ids, byte ranges, kinds |
@@ -189,7 +189,8 @@ contains it. Keep the newer ones and move them to the new `placements`.
 
 ### Reopening a document
 
-By default, each layout with pages is saved in the build folder (`bg/restore/`), so keep the build folder
+By default, each layout with pages is saved in the build folder (`bg/restore/`), except one from a
+compile that an edit cut short (`Stale`), so keep the build folder
 between sessions of the same document. A session that opens on it installs the saved layout
 before its first pass, if the preamble, the rtex version, the TeX installation and the settings
 are the same. The session then sends, in addition to what a normal start sends:
