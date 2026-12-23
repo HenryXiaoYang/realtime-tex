@@ -61,6 +61,14 @@ fn export_fails_when_the_document_does() {
     let failed = export("failed", "nosuchclass", "Text.", &root.join("failed.pdf"));
     assert_eq!(failed.status.code(), Some(1), "{failed:?}");
 
+    // no PDF this time: the one of the export before it is not written instead
+    let out = root.join("ok-then-failed.pdf");
+    let failed = export("ok", "nosuchclass", "Text.", &out);
+    assert_eq!(failed.status.code(), Some(1), "{failed:?}");
+    let stdout = String::from_utf8_lossy(&failed.stdout);
+    assert!(stdout.contains("status Failed"), "{stdout}");
+    assert!(!out.exists());
+
     // LaTeX errors: the PDF is written all the same
     let out = root.join("errors.pdf");
     let errors = export("errors", "article", "A \\nosuchmacro here.", &out);
