@@ -504,8 +504,18 @@ function S.dispatch(req)
   elseif req.op == "labels" then
     -- \newlabel / \bibcite definitions from the last pass's aux: \r@name, \b@key
     local n = 0
+    -- hyperref's \bibcite (without natbib) makes the number a link, with the citation color
+    -- (\bibcite can be this one under natbib too, with babel: natbib's own read the .aux)
+    local function linked(body) return body:find("hyper@@link", 1, true) ~= nil end
+    local new = not token.is_defined("NAT@parse") and linked(token.get_macro("bibcite") or "")
     for _, kv in ipairs(req.labels or {}) do
-      token.set_macro(kv[1], kv[2], "global")
+      local key = match(kv[1], "^b@(.*)")
+      local old = key and token.get_macro(kv[1])
+      if key and (old and linked(old) or not old and new) then
+        token.set_macro(S.cct, kv[1], "\\hyper@@link[cite]{}{cite." .. key .. "\\@extra@b@citeb}{" .. kv[2] .. "}", "global")
+      else
+        token.set_macro(kv[1], kv[2], "global")
+      end
       n = n + 1
     end
     send{ op = "ok", id = n }
