@@ -1,17 +1,18 @@
 //! ctex/luatexja under LuaLaTeX: a CJK paragraph and a mixed CJK/Latin one must compile live
-//! exactly as the full run sets them. The fast compile feeds the unit's source with `tex.print`,
-//! which does not run the `process_input_buffer` hook ctex/luatexja uses to keep a source line
-//! break between CJK characters from becoming a space; the serve runs that hook first. Skipped
-//! without lualatex or ctexart.cls.
+//! exactly as the full run sets them. ctex/luatexja uses the `process_input_buffer` hook to keep a
+//! source line break between CJK characters from becoming a space, and `tex.print` does not run it;
+//! the serve reads the unit's source from a file then. Skipped without lualatex or ctexart.cls.
 
 mod common;
 
 use common::{differing, Unit};
 
 fn units(name: &str, body: &str) -> Option<Vec<Unit>> {
-    let main = format!(
-        "\\documentclass[zihao=-4,oneside]{{ctexart}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"
-    );
+    units_of(name, "\\documentclass[zihao=-4,oneside]{ctexart}", body)
+}
+
+fn units_of(name: &str, preamble: &str, body: &str) -> Option<Vec<Unit>> {
+    let main = format!("{preamble}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
     common::units(
         &format!("ctex-{name}"),
         &[("main.tex", &main)],
@@ -45,6 +46,33 @@ fn cjk_and_mixed_paragraphs_keep_their_line_ends() {
         units.iter().any(|u| u.verdict.is_some()),
         "no unit was compiled live: {units:?}"
     );
+    let differing = differing(&units);
+    assert!(
+        differing.is_empty(),
+        "differ from the full run: {differing:?}"
+    );
+}
+
+/// In verbatim material the line ends are text, and the hook, which looks at the catcodes in force
+/// when TeX reads the line, leaves them alone. luatexja's listings support adds a hook of its own
+/// inside `lstlisting`.
+#[test]
+fn cjk_verbatim_material_keeps_its_lines() {
+    let lines = "第一行中文\n第二行中文 code\n第三行中文";
+    let body = format!(
+        "说明文字：\n\\begin{{verbatim}}\n{lines}\n\\end{{verbatim}}\n\n\
+         \\begin{{lstlisting}}\n{lines}\n\\end{{lstlisting}}\n\n\
+         \\begin{{quote}}\n{lines}\n\\end{{quote}}\n"
+    );
+    let Some(units) = units_of(
+        "verbatim",
+        "\\documentclass{ctexart}\n\\usepackage{listings}",
+        &body,
+    ) else {
+        return;
+    };
+    let live = units.iter().filter(|u| u.verdict.is_some()).count();
+    assert_eq!(live, 3, "{units:?}");
     let differing = differing(&units);
     assert!(
         differing.is_empty(),
