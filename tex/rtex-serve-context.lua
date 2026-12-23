@@ -133,6 +133,9 @@ local function install_context(id, ctx)
   table.sort(mnames)
   for _, k in ipairs(mnames) do
     local d = macros.definition(k, ctx.macros[k])
+    -- babel and polyglossia: quotes, shorthands, spacing and hyphenation go with the language
+    local lang = k == "languagename" and ctx.macros[k]:match("^%->([%w_-]+)$")
+    if lang then d = "\\csname otherlanguage*\\endcsname{" .. lang .. "}" end
     if d then extra[#extra + 1] = d end
   end
   -- \newif switches (glossaries' first-use \ifglo@<label>@flag): their value at the unit,

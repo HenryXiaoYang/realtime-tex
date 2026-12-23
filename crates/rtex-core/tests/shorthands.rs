@@ -32,3 +32,18 @@ fn a_character_active_in_the_preamble_is_live() {
     };
     assert!(matches!(units[0].verdict, Some(Ok(()))), "{units:?}");
 }
+
+/// Quotes, shorthands and spacing are those of the language at the paragraph.
+#[test]
+fn text_after_selectlanguage_is_live_in_that_language() {
+    let main = "\\documentclass{article}\n\\usepackage[english,ngerman]{babel}\n\
+        \\usepackage[autostyle]{csquotes}\n\\begin{document}\nDeutsch \"uber \\enquote{x}. A.\n\n\
+        \\selectlanguage{english}\n\nEnglish \"a \\enquote{x}. A \\today.\n\n\
+        \\selectlanguage{ngerman}\n\nWieder \"uber \\enquote{x}. A.\n\\end{document}\n";
+    let needs = ["ngermanb.ldf", "csquotes.sty"];
+    let Some(units) = common::units("languages", &[("main.tex", main)], &needs) else {
+        return;
+    };
+    let live = |u: &common::Unit| matches!(u.verdict, Some(Ok(())));
+    assert!(units.len() == 3 && units.iter().all(live), "{units:?}");
+}
