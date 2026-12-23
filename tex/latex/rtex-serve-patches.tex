@@ -210,4 +210,42 @@
 %    margin_note), which makes the result say that the page builder places part of the unit.
 \AddToHook{cmd/marginpar/before}{\directlua{rtex_serve.margin_note()}}
 %
+% 7. Global state that a unit given up halfway leaves behind (rtex-serve.lua, S.rescue): list
+%    nesting, switches and labels that an \end or the next display would have reset, a minipage's
+%    footnotes, the colours of a colortbl cell.
+\def\rtex@resetstate{%
+  \global\setbox\@mpfootins\box\voidb@x
+  \global\@listdepth\z@
+  \global\setbox\@labels\box\voidb@x
+  \global\@newlistfalse
+  \global\@inlabelfalse
+  \global\@minipagefalse
+  \global\@endpefalse
+  \global\@ignorefalse
+}
+\IfPackageLoadedTF{amsmath}{%
+  \expandafter\def\expandafter\rtex@resetstate\expandafter{\rtex@resetstate
+    \global\let\df@label\@empty
+    \global\let\df@tag\@empty
+    \global\tag@false
+    \global\mathdisplay@stack{}}%
+}{}
+\IfPackageLoadedTF{colortbl}{%
+  \@for\rtex@x:=CT@do@color,CT@row@color,CT@cell@color,CT@arc@,CT@drsc@\do{%
+    \expandafter\let\csname rtex@\rtex@x\expandafter\endcsname\csname\rtex@x\endcsname
+    \edef\rtex@resetstate{\unexpanded\expandafter{\rtex@resetstate}%
+      \global\let\expandafter\noexpand\csname\rtex@x\endcsname
+        \expandafter\noexpand\csname rtex@\rtex@x\endcsname}}%
+}{}
+%
+% 8. \end in the place of a name: a half-typed \ref or \cite before an \end puts it between
+%    \csname and \endcsname, where it takes \endcsname for its argument and expands until TeX
+%    is out of capacity, which ends the server. An error instead.
+\ifcsname end \endcsname
+  \expandafter\let\expandafter\rtex@end\csname end \endcsname
+  \expandafter\def\csname end \endcsname#1{%
+    \ifx\endcsname#1\expandafter\@firstoftwo\else\expandafter\@secondoftwo\fi
+      {\relax\endcsname}{\rtex@end{#1}}}%
+\fi
+%
 \makeatother

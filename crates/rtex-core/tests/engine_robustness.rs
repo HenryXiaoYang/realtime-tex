@@ -127,6 +127,109 @@ fn errors_do_not_poison_the_server() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A half-typed command at the end of a formula or an environment takes what closes it for its
+/// argument. The answer is an error result: the server lives, and typesets the next unit as before.
+#[test]
+fn a_half_typed_command_does_not_end_the_server() {
+    half_typed_commands("half-typed", "");
+}
+
+/// With a line filter, as ctex and luatexja have, the unit is read from a file: its end stops a
+/// half-typed command before the closing tokens do.
+#[test]
+fn a_half_typed_command_does_not_end_the_server_with_a_line_filter() {
+    half_typed_commands(
+        "half-typed-filter",
+        "\\directlua{luatexbase.add_to_callback('process_input_buffer', function(l) return l end, 'test')}\n",
+    );
+}
+
+fn half_typed_commands(name: &str, setup: &str) {
+    let main = format!("\\documentclass{{article}}\n\\usepackage{{amsmath,colortbl}}\n{setup}\\begin{{document}}\nText.\n\\end{{document}}\n");
+    let Some((tl, root, project)) = setup_document(name, &main) else {
+        return;
+    };
+    let cap = run_capture(&tl, &project, "main.tex", &root.join("cap"), true).unwrap();
+    let (seq, ctx) = paragraph_units(&cap, &project).remove(0);
+    let mut s = FastServer::spawn(
+        &tl,
+        &project,
+        &root.join("serve"),
+        &preamble(&project),
+        1,
+        None,
+    )
+    .unwrap();
+    s.set_context(seq, &ctx).unwrap();
+    let good = [
+        "Text\n\\begin{align}\na &= \\frac{b}{c} \\label{l}\\\\\nd &= e \\tag{x}\n\\end{align}\nand $f$.",
+        "\\begin{itemize}\n\\item one\n\\item two\n\\begin{enumerate}\\item in\\end{enumerate}\n\\end{itemize}",
+        "\\begin{minipage}{5cm}Text\\footnote{A note.} here.\\end{minipage}",
+        "\\begin{tabular}{|l|}\\hline a\\\\ b\\end{tabular}",
+    ];
+    let typeset = |s: &mut FastServer| {
+        good.map(|src| {
+            let (r, _) = s.compile(seq, src).unwrap();
+            assert_eq!(r.status, "ok", "{src}: {:?}", r.errors);
+            (r.dl_binary, r.counters)
+        })
+    };
+    let before = typeset(&mut s);
+    let env = |e: &str| {
+        (
+            format!("Text\n\\begin{{{e}}}\nx = y + "),
+            format!("\n\\end{{{e}}}\nand after."),
+        )
+    };
+    let mut places = [
+        "equation",
+        "equation*",
+        "align",
+        "gather",
+        "multline",
+        "eqnarray",
+    ]
+    .map(env)
+    .to_vec();
+    places.extend(
+        [
+            ("Text\n\\[x + ", "\\]\nand after."),
+            ("Text\n$$x + ", "$$\nand after."),
+            ("Text $x + ", "$ and after."),
+            ("Text \\(x + ", "\\) and after."),
+        ]
+        .map(|(a, b)| (a.to_string(), b.to_string())),
+    );
+    let mut sources: Vec<String> = Vec::new();
+    for (open, close) in &places {
+        for half in [
+            "\\frac", "\\frac{}", "\\sqrt", "\\left(", "\\mathbf", "\\text", "\\hat", "\\sum_",
+        ] {
+            sources.push(format!("{open}{half}{close}"));
+        }
+    }
+    for half in ["\\textbf", "\\ref", "\\cite", "\\label", "\\footnote"] {
+        sources.push(format!(
+            "\\begin{{itemize}}\n\\item one {half}\n\\end{{itemize}}"
+        ));
+    }
+    // a footnote and a cell colour that wait for the end of their box
+    sources.push("\\begin{minipage}{5cm}Text\\footnote{Left.} \\emph\\end{minipage}".into());
+    sources.push(
+        "\\begin{tabular}{l}\\rowcolor[gray]{0.5}b\\emph\\\\ c\\textbf\\\\\\end{tabular}".into(),
+    );
+    // it ends a tabular, and with it the box the unit is typeset in
+    sources.push("Text, \\and more text.".into());
+    for src in &sources {
+        let (r, _) = s.compile(seq, src).unwrap_or_else(|e| panic!("{src}: {e}"));
+        assert_eq!(r.status, "error", "{src}");
+        assert!(!r.errors.is_empty(), "{src}");
+        assert!(typeset(&mut s) == before, "a unit changed after {src}");
+    }
+    s.shutdown().unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn watchdog_kills_a_runaway_paragraph() {
     let Some((tl, root, project)) = setup("watchdog") else {
