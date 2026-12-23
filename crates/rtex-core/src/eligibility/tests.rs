@@ -571,13 +571,28 @@ fn run_in_headings_from_the_capture() {
         classify_source("\\paragraph{A}\nText.\n\nMore.", &p).1,
         vec![Reason::ParagraphBreak]
     );
-    // the segmentation rules: the standard run-in headings, and IEEEtran's \subsubsection
+    // the segmentation rules: the standard run-in headings, and those of IEEEtran and the AMS
     let ieee = Policy::from_preamble("\\documentclass[journal]{IEEEtran}\n", &[], &[]);
     assert_eq!(
         ieee.segment_rules().run_in,
         ["paragraph", "subparagraph", "subsubsection"]
     );
+    let ams = Policy::from_preamble("\\documentclass[11pt]{amsart}\n", &[], &[]);
+    assert_eq!(
+        ams.segment_rules().run_in,
+        ["paragraph", "subparagraph", "subsection", "subsubsection"]
+    );
     assert_eq!(p.segment_rules().run_in, ["paragraph", "subparagraph"]);
+    for own in [
+        "\\renewcommand\\subsection{\\@startsection{subsection}{2}{\\z@}{2ex}{1ex}{\\bfseries}}",
+        "\\titleformat*{\\subsection}{\\bfseries}\\renewcommand{\\subsubsectionmark}[1]{}",
+    ] {
+        let own = Policy::from_preamble(&format!("\\documentclass{{amsart}}\n{own}"), &[], &[]);
+        assert_eq!(
+            own.segment_rules().run_in,
+            ["paragraph", "subparagraph", "subsubsection"]
+        );
+    }
 }
 
 #[test]

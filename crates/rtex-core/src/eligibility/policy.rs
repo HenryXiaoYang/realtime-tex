@@ -42,6 +42,9 @@ pub struct Policy {
     /// `\documentclass{standalone}`: the page is cut to the size of what it holds, and each
     /// picture of its `tikz`/`multi` modes is a page of its own, so no unit can change alone.
     pub standalone_class: bool,
+    /// `subsection`, `subsubsection` when the preamble redefines them: what their class does
+    /// with them (`segment_rules`) no longer holds.
+    pub own_headings: Vec<&'static str>,
 }
 
 impl Policy {
@@ -131,6 +134,10 @@ impl Policy {
             user_inner_envs: BTreeSet::new(),
             list_envs,
             standalone_class: document_class(&text) == Some("standalone"),
+            own_headings: ["subsection", "subsubsection"]
+                .into_iter()
+                .filter(|h| redefines(&text, h))
+                .collect(),
         };
         trust_user_macros(&mut policy, &text);
         trust_user_environments(&mut policy, &text);
@@ -142,8 +149,16 @@ impl Policy {
     /// title in its span (other classes' run-in headings are only known from the capture).
     pub fn segment_rules(&self) -> crate::document::SegmentRules {
         let mut run_in: Vec<String> = RUN_IN_HEADINGS.iter().map(|h| h.to_string()).collect();
-        if self.has_package("IEEEtran") {
-            run_in.push("subsubsection".into());
+        let ams = ["amsart", "amsproc", "amsbook"];
+        let ams = ams.iter().any(|c| self.has_package(c));
+        let by_class = [
+            ("subsection", ams),
+            ("subsubsection", ams || self.has_package("IEEEtran")),
+        ];
+        for (h, _) in by_class.iter().filter(|(_, is)| *is) {
+            if !self.own_headings.contains(h) {
+                run_in.push(h.to_string());
+            }
         }
         crate::document::SegmentRules {
             block_envs: self.theorem_envs.iter().cloned().collect(),
@@ -169,6 +184,18 @@ impl Policy {
             .collect::<Vec<_>>()
             .join(",")
     }
+}
+
+/// Whether the preamble defines the heading command `name` again (`\renewcommand`, `\def`,
+/// titlesec's `\titleformat`).
+fn redefines(text: &str, name: &str) -> bool {
+    text.match_indices(&format!("\\{name}")).any(|(at, cs)| {
+        let before = text[..at].trim_end_matches(['{', '*', ' ']);
+        !text[at + cs.len()..].starts_with(|c: char| c.is_ascii_alphabetic())
+            && ["command", "\\def", "\\titleformat"]
+                .iter()
+                .any(|d| before.to_ascii_lowercase().ends_with(d))
+    })
 }
 
 /// Adds the preamble's own macros to the policy: heading wrappers, and macros whose bodies
