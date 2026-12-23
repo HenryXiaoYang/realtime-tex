@@ -1,6 +1,7 @@
 //! What a unit hands to the page builder (footnote text, a float) is not one of its rows, and
 //! every other line is: the rows of environments and displays are those the live engine
-//! typesets. Skipped without lualatex.
+//! typesets. Words that babel or KOMA-Script change in the body reach it too. Skipped
+//! without lualatex.
 
 mod common;
 
@@ -80,6 +81,24 @@ fn paragraphs_in_a_display_are_rows() {
         main,
         &["amsmath.sty"],
         &["par:", "par:"],
+    ) {
+        assert!(units.iter().all(|u| u.verdict.is_some()), "{units:?}");
+    }
+}
+
+/// `\renewcaptionname` acts from where it stands: the captions before it keep the old word.
+#[test]
+fn caption_names_changed_in_the_body_reach_the_live_engine() {
+    let figure = "\\begin{figure}[h]\n\\rule{2cm}{1cm}\n\\caption{A figure.}\n\\end{figure}\n\n";
+    let main = format!(
+        "\\documentclass{{scrartcl}}\n\\usepackage[english]{{babel}}\n\\begin{{document}}\n\
+         {figure}\\renewcaptionname{{english}}{{\\figurename}}{{Fig.}}\n\n{figure}\\end{{document}}\n"
+    );
+    if let Some(units) = check(
+        "caption-names",
+        &main,
+        &["scrartcl.cls", "babel.sty"],
+        &["env:figure", "env:figure"],
     ) {
         assert!(units.iter().all(|u| u.verdict.is_some()), "{units:?}");
     }

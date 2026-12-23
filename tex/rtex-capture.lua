@@ -71,8 +71,11 @@ end
 -- Macros the document body (re)defines (\renewcommand{\arraystretch}{1.6} before a table,
 -- \def\H{4} before a picture): their meaning at each unit is captured like the counters and
 -- replayed by the server, so a setting changed mid-document reaches the fast path at the right
--- place. The names come from scanning the document's source files for definitions.
-local tracked_macros = { "arraystretch", "baselinestretch" }
+-- place. The names come from scanning the document's source files for definitions; the words
+-- LaTeX puts into captions, headings and environments are always among them, because babel and
+-- KOMA-Script change them without one (\selectlanguage, \renewcaptionname).
+local tracked_macros = { "arraystretch", "baselinestretch", "figurename", "tablename", "partname",
+  "chaptername", "abstractname", "proofname", "refname", "bibname" }
 local prev_macros = {}
 -- Glossary entries the source defines (\newglossaryentry, \newacronym, \newabbreviation):
 -- their first-use switch \ifglo@<label>@flag is set globally by the first \gls, so the long
