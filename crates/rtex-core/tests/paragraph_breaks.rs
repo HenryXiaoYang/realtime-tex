@@ -148,6 +148,25 @@ fn blank_lines_that_are_printed_are_a_change() {
 }
 
 #[test]
+fn a_taller_unit_with_as_many_rows_asks_for_a_pass() {
+    // the longer line above the display gets \abovedisplayskip, not \abovedisplayshortskip
+    let body = "Few words\n\\begin{equation}\na=b\n\\end{equation}\nafter it.\n\nLast.\n";
+    let Some(d) = open("taller", body) else {
+        return;
+    };
+    let r = d.insert("Few words", " and then a longer line");
+    assert_eq!(r.routed, "fast", "{:?}", r.reasons);
+    let seen = d.settled();
+    let stale = seen.iter().find_map(|e| match e {
+        Event::ParagraphUpdate {
+            pagination_stale, ..
+        } => Some(*pagination_stale),
+        _ => None,
+    });
+    assert_eq!(stale, Some(true), "{seen:?}");
+}
+
+#[test]
 fn an_environment_being_typed_keeps_the_units_after_it() {
     let Some(d) = open("env", TWO) else { return };
     // hold the passes: what is live must come from the layout before the environment
