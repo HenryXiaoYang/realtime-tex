@@ -141,3 +141,20 @@ fn an_environment_being_typed_keeps_the_units_after_it() {
     assert_eq!(r.routed, "fast", "{:?}", r.reasons);
     assert_eq!(d.update(r.edit_id), ("ok".to_string(), false));
 }
+
+#[test]
+fn a_blank_line_after_an_environment_reaches_the_pages() {
+    let list = "\\begin{itemize}\n\\item a\n\\end{itemize}\nText after the list.\n";
+    let Some(d) = open("after-env", list) else {
+        return;
+    };
+    // the text after the list is a paragraph of its own from here on: it gets an indent
+    d.insert("\\end{itemize}", "\n");
+    let (ev, _) = d.s.wait_for(Duration::from_secs(20), |e| {
+        matches!(e, Event::LayoutUpdate { .. })
+    });
+    let Some(Event::LayoutUpdate { pages_changed, .. }) = ev else {
+        panic!("no pass")
+    };
+    assert_eq!(pages_changed.len(), 1);
+}

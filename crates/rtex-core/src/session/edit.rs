@@ -99,7 +99,7 @@ impl Session {
             crate::eligibility::setup_statements(&crate::eligibility::strip_comments(text))
                 .is_some()
         };
-        let (mut outcome, setup_span, blank_lines) = {
+        let (mut outcome, setup_span, blank_lines, break_moved) = {
             let mut files = self.shared.files.lock();
             let fb = files
                 .get_mut(rel_path)
@@ -120,13 +120,18 @@ impl Session {
                     && is_setup(&fb.text[sp.range.clone()])
             });
             let blank_lines = fb.only_blank_lines(&edit);
+            let breaks = fb.breaks_after_envs(&edit);
             let outcome = fb.apply(&edit, &mut self.shared.ids.lock(), rev);
             let now_setup = outcome
                 .touched
                 .iter()
                 .chain(outcome.added.iter())
                 .any(|id| fb.span_text(*id).map(is_setup).unwrap_or(false));
-            (outcome, was_setup || now_setup, blank_lines)
+            let break_moved = fb
+                .breaks_after_envs(&edit)
+                .iter()
+                .any(|(id, now)| breaks.contains(&(*id, !now)));
+            (outcome, was_setup || now_setup, blank_lines, break_moved)
         };
         if setup_span || self.shared.preamble_inputs.lock().contains(rel_path) {
             outcome.preamble_changed = true;
@@ -203,8 +208,9 @@ impl Session {
             self.dispatch_fast(req);
         }
         // a boundary change always needs a pass (pagination of what follows); so does a span
-        // the fast path could not take
-        if any_background || !outcome.added.is_empty() || !outcome.removed.is_empty() {
+        // the fast path could not take, and a paragraph that lost or got its indent
+        if any_background || break_moved || !outcome.added.is_empty() || !outcome.removed.is_empty()
+        {
             self.note_bg_change(rel_path, rev, &outcome);
             self.schedule_background();
         }
