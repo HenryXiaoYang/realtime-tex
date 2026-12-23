@@ -56,6 +56,8 @@ pub fn units(name: &str, files: &[(&str, &str)], needs: &[&str]) -> Option<Vec<U
     let (store, files) = LayoutStore::offline(&cap, &project, "main.tex", &policy).unwrap();
     let mut srv =
         FastServer::spawn(&tl, &project, &root.join("serve"), &preamble, 1, None).unwrap();
+    let labels = rtex_core::background::read_aux_labels(&cap.out_dir.join("main.aux"));
+    srv.set_labels(&labels).unwrap();
     let mut out = Vec::new();
     for (eu, id) in store.mapped_units() {
         if eu.rows() == 0 {
