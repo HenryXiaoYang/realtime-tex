@@ -1,6 +1,6 @@
 # PDF export
 
-A session builds the document without the capture package, as many passes as it needs, and writes a PDF that equals what plain LuaLaTeX produces.
+A session builds the document without the capture package, up to five passes, and writes a PDF. When `converged` is true, it equals what plain LuaLaTeX produces.
 
 ## Sub-features
 
@@ -33,12 +33,13 @@ Preconditions:
   target/release/rtex pdf-compare $E/session.pdf $E/export.pdf   # equal false, exit 1, page 6 names QZXJ
   ```
 
-  The verdict's `export` has `status` `Ok`, `converged` true and `disk_unchanged` true.
+  The verdict's `export` has `status` `{"state": "Ok"}`, `converged` true and `disk_unchanged` true.
 - **Proof.** `$E/export.txt`, `$E/export.pdf`, `$E/live-edit.json` and the two comparisons.
 
 ## Gotchas
 
 - `rtex export` has no `--build` option: it builds in `$P/build/rtex`, inside the run's project. Do not export a project a session is running on.
 - `equal = true` with an empty list is the pass. A non-empty list names what differs, at most three entries of it; `pdf-compare` prints more.
-- `rtex export` exits 1 when `path` is `None` or `converged` is false (LaTeX errors included), with or without `--check`. When `path` is `None`, a file already at `--out` is an old one.
+- `rtex export` exits 1 when `path` is `None` or `converged` is false (LaTeX errors included), with or without `--check`. With `--check` it also exits 1 when the PDFs differ. When `path` is `None`, a file already at `--out` is an old one.
+- A build that makes no PDF after an earlier good export still copies the earlier PDF to `--out` and gives its path, with `converged` false. Delete `$P/build/rtex/export` before you test a document that fails.
 - `quit` ends the process without waiting for a running export. Wait for `PdfExported` first, as `serve-edit.py` does.

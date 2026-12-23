@@ -4,7 +4,8 @@
 Opens a session on the run's project, waits for the first settled layout, inserts --text after
 the first occurrence of --find in main.tex, then waits for the live ParagraphUpdate, requests a layout and waits
 for it. Writes transcript.jsonl (every event, display lists reduced to counts) and
-live-edit.json (the verdict) to build/verify-evidence/RUN_ID/. Exit 0 only when both arrived.
+live-edit.json (the verdict) to build/verify-evidence/RUN_ID/. Exit 0 only when the live rows are `ok` and the
+converged layout has the same rows, glyph for glyph.
 Each call starts from an empty session folder. --reopen keeps the last call's and edits on the layout restored
 from it. --export writes the edited buffer to a PDF before the session ends."""
 import argparse, json, os, queue, shutil, subprocess, sys, threading, time
@@ -52,20 +53,35 @@ def wait(pred, what, timeout=180):
         s = slim(m)
         log.write(json.dumps({"t": round(time.monotonic() - t0, 3), **s}) + "\n"); log.flush()
         if m.get("reply") == "error": fail(f"serve error: {m.get('message')}")
-        if pred(m): return s
+        if pred(m): return m
     fail(f"timeout waiting for {what}")
 
 def fail(why):
     json.dump({"ok": False, "why": why}, open(f"{evidence}/live-edit.json", "w"), indent=1)
-    p.kill(); print("FAIL:", why); sys.exit(1)
+    p.kill(); os.remove(f"{scratch}/serve.pid"); print("FAIL:", why); sys.exit(1)
 
 def send(o):
     log.write(json.dumps({"t": round(time.monotonic() - t0, 3), "sent": o}) + "\n")
     p.stdin.write(json.dumps(o) + "\n"); p.stdin.flush()
 
-# a layout with compile errors stays "Converging" and no pass follows it
-settled = lambda m: m.get("event") == "LayoutUpdate" and not m["restored"] and (
-    m["convergence"]["state"] in ("Converged", "PassLimitReached") or m["compile"]["state"] != "Ok")
+def rows(lines):
+    """The glyphs of each row: character, x from the row's start, y from its baseline, size."""
+    return [[(i[2], i[4] - l["x"], i[5] - l["y"], i[6]) for i in l["items"] if i[0] == "g"] for l in lines]
+
+def layout_rows(lay, par_id):
+    """The unit's rows on the layout's changed pages, found by their baselines; None when it has no placement there."""
+    frags = next((pl["fragments"] for pl in lay["placements"] if pl["par_id"] == par_id), None)
+    pages = {pg["page"]: pg["dl"]["lines"] for pg in lay["pages_changed"]}
+    if not frags or any(f["page"] not in pages for f in frags): return None
+    return rows([l for f in frags for x, y in zip(f["xs"], f["baselines"]) for l in pages[f["page"]] if (l["x"], l["y"]) == (x, y)])
+
+# After a layout with compile errors ("Converging") no pass follows, but one does after a "Stale" layout (the text was
+# edited meanwhile) and after one with the reason "another pass is running".
+def settled(m):
+    if m.get("event") != "LayoutUpdate" or m["restored"]: return False
+    c = m["convergence"]
+    return c["state"] in ("Converged", "PassLimitReached") or (
+        m["compile"]["state"] != "Ok" and c["state"] == "Converging" and "another pass is running" not in c["reasons"])
 first = wait((lambda m: m.get("event") == "LayoutUpdate") if a.reopen else settled, "the first layout")
 if a.reopen and not first["restored"]: fail("no layout was restored")
 send({"cmd": "edit", "path": "main.tex", "start": at, "end": at, "text": a.text})
@@ -74,12 +90,13 @@ verdict = {"edit_at_byte": at, "inserted": a.text, "first_layout": {k: first[k] 
 if reply["result"]["routed"] == "fast":
     par = wait(lambda m: m.get("event") in ("ParagraphUpdate", "BackgroundScheduled"), "the ParagraphUpdate", 30)
     if par["event"] != "ParagraphUpdate": fail(f"the engine handed the edit to the background: {par['reasons']}")
-    verdict["paragraph"] = {"status": par["status"], "lines": par["dl"]["lines"], "glyphs": par["dl"]["glyphs"], "engine_ms": par["timing"]["total_us"] / 1e3,
-                            "pagination_stale": par["pagination_stale"]}
+    verdict["paragraph"] = {"status": par["status"], "lines": len(par["dl"]["lines"]), "glyphs": sum(map(len, rows(par["dl"]["lines"]))), "engine_ms": par["timing"]["total_us"] / 1e3,
+                            "pagination_stale": par["pagination_stale"], "context_stale": par["context_stale"]}
 # a plain edit that keeps the row count gets no pass of its own: ask for one
 send({"cmd": "request_layout"})
 lay = wait(lambda m: settled(m) and m["versions"]["source_revision"] >= reply["result"]["source_revision"], "the layout after the edit")
 verdict["layout_after"] = {"compile": lay["compile"]["state"], "state": lay["convergence"]["state"], "pages_changed": [pg["page"] for pg in lay["pages_changed"]], "wall_ms": lay["wall_ms"]}
+if "paragraph" in verdict: verdict["paragraph"]["equals_layout"] = rows(par["dl"]["lines"]) == layout_rows(lay, par["par_id"])
 if a.export:
     send({"cmd": "export_pdf", "out": os.path.abspath(a.export)})
     ex = wait(lambda m: m.get("event") == "PdfExported", "PdfExported")
@@ -87,8 +104,8 @@ if a.export:
 send({"cmd": "quit"})
 p.wait(timeout=30)
 os.remove(f"{scratch}/serve.pid")
-par = verdict.get("paragraph", {})
-verdict["ok"] = par.get("status") == "ok" and par.get("glyphs", 0) > 0 and lay["compile"]["state"] == "Ok" and len(lay["pages_changed"]) >= 1
+live = verdict.get("paragraph", {})
+verdict["ok"] = live.get("status") == "ok" and live["glyphs"] > 0 and live["equals_layout"] and lay["compile"]["state"] == "Ok" and lay["convergence"]["state"] == "Converged"
 if a.export: verdict["ok"] = verdict["ok"] and bool(ex["path"]) and ex["status"]["state"] == "Ok" and ex["converged"] and verdict["export"]["disk_unchanged"]
 json.dump(verdict, open(f"{evidence}/live-edit.json", "w"), indent=1)
 print(json.dumps(verdict))

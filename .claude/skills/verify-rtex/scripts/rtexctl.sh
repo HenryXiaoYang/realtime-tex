@@ -21,7 +21,7 @@ case $cmd in
     "$rtex" doctor
     echo "binary: $rtex ($("$rtex" --version))"
     echo "revision: launched at $(cat "$scratch/revision"), HEAD $(git -C "$root" rev-parse HEAD), $(git -C "$root" status --short | wc -l | tr -d " ") uncommitted files"
-    newer=$(find "$root/crates" -name '*.rs' -newer "$rtex" | head -1)
+    newer=$(find "$root/crates" -name '*.rs' -newer "$rtex" -print -quit)
     [ -z "$newer" ] || { echo "stale binary: $newer is newer than $rtex: launch again"; exit 1; }
     echo "project: $scratch/project ($(wc -c <"$scratch/project/main.tex") bytes of main.tex)"
     ;;
