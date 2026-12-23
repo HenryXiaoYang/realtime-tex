@@ -7,7 +7,7 @@ use super::pass_standby::*;
 use super::state::*;
 use super::Session;
 use crate::document::{Edit, EditOutcome, FileBuf, ParaId, Revision};
-use crate::eligibility::Policy;
+use crate::eligibility::{definitions_changed, Policy};
 use crate::engine::FastServer;
 use anyhow::{anyhow, Result};
 use rtex_dl::DisplayList;
@@ -436,7 +436,10 @@ impl Session {
                 let (req, reasons) =
                     self.route_span(rel_path, &files, fb, span, rev, edit_id, &layout, &policy);
                 let live = req.is_some();
-                any_background |= !live;
+                any_background |= !live
+                    || layout
+                        .snapshot_text(id)
+                        .is_some_and(|old| definitions_changed(old, &fb.text[span.range.clone()]));
                 if !live && self.shared.cfg.debug_dir.is_some() {
                     debug_request_line(
                         &self.shared,

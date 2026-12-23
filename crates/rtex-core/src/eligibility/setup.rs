@@ -169,3 +169,45 @@ pub fn setup_prefix(text: &str) -> (usize, bool) {
     }
     (text.len(), any)
 }
+
+/// Do the macro definitions in a unit's source differ between two versions of it? What follows
+/// the unit still has their old meaning (its context carries it) until the next pass.
+pub fn definitions_changed(old: &str, new: &str) -> bool {
+    definitions(old) != definitions(new)
+}
+
+/// The definitions in `text`, each from its command to the end of its arguments.
+fn definitions(text: &str) -> Vec<&str> {
+    let b = text.as_bytes();
+    let word_end = |i: usize| i + b[i..].iter().take_while(|c| is_letter(**c)).count();
+    let mut out = Vec::new();
+    for (at, _) in text.match_indices('\\') {
+        let mut i = word_end(at + 1);
+        if !matches!(
+            &text[at + 1..i],
+            "newcommand"
+                | "renewcommand"
+                | "providecommand"
+                | "DeclareRobustCommand"
+                | "def"
+                | "edef"
+                | "gdef"
+                | "xdef"
+                | "let"
+        ) {
+            continue;
+        }
+        while i < b.len() {
+            i = match b[i] {
+                b'\\' => word_end(i + 1),
+                b'{' | b'[' => group_end(b, i).unwrap_or(b.len()),
+                c if c.is_ascii_whitespace() || matches!(c, b'*' | b'=' | b'#' | b'1'..=b'9') => {
+                    i + 1
+                }
+                _ => break,
+            };
+        }
+        out.push(text[at..i].trim_end());
+    }
+    out
+}

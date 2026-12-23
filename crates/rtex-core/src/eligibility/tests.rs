@@ -598,3 +598,21 @@ fn the_standalone_class_keeps_every_unit_in_the_full_compile() {
     assert!(!pkg.standalone_class);
     assert!(classify_source("Some text.", &pkg).1.is_empty());
 }
+
+#[test]
+fn a_changed_definition_next_to_text() {
+    let old = "Text \\newcommand*{\\x}[2][a]\n  {#1{}#2} and {\\def\\y#1{b}\\let\\z=\\y c}.";
+    for (new, changed) in [
+        (old.replace("Text", "Tex"), false),
+        (old.replace(" and", " or \\textbf{b}"), false),
+        (old.replace(" c}", " d}"), false),
+        (old.replace("{}#2", "#2"), true),
+        (old.replace("[a]", "[b]"), true),
+        (old.replace("{b}", "{bb}"), true),
+        (old.replace("=\\y", "=\\x"), true),
+        (old.replace("{#1{}#2}", "{#1{}#2"), true),
+        ("Text and c".to_string(), true),
+    ] {
+        assert_eq!(definitions_changed(old, &new), changed, "{new}");
+    }
+}

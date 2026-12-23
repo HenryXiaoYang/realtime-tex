@@ -368,6 +368,8 @@ fn a_main_file_in_a_subfolder_reads_paths_relative_to_its_own_folder() {
             ),
             // a same-named file at the top must not win over the one next to the main file
             ("body.tex", "\\typeout{RTEX read the top-level body.tex}\n"),
+            // nor a folder with the main file's name
+            ("sop/notes.txt", ""),
             ("references.bib", BIB),
             ("projectplain.bst", &bst),
         ],

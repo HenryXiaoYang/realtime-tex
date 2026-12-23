@@ -193,6 +193,17 @@ function S.pic_write()
 end
 function S.pic_end() end
 
+-- The context of a unit that starts with a \newcommand is read after it, with the macro defined:
+-- the unit defines it itself.
+local function undefined_first(source, ctx)
+  if not find(source, "\\newcommand", 1, true) then return "" end
+  local t = {}
+  for name in source:gmatch("\\newcommand%*?%s*{?%s*\\(%a+)") do
+    if ctx.macros and ctx.macros[name] and not S.macro_base[name] then t[#t + 1] = "\\let\\" .. name .. "\\rtex@undefined " end
+  end
+  return table.concat(t)
+end
+
 function S.begin_compile(req_id, ctx_id, source, pics)
   local ctx = S.contexts[ctx_id]
   if not ctx then
@@ -238,7 +249,7 @@ function S.begin_compile(req_id, ctx_id, source, pics)
   if trace_file then trace(format("begin req %s ctx %s bytes %d lines %d pics %s", tostring(req_id), tostring(ctx_id), #source, n, pics and #pics or 0)) end
   -- our own tokens use @ as a letter (kernel switches, float emulation); the source keeps the
   -- document's catcodes
-  tex.print(S.cct, ftoks .. head_tokens .. ctx.head_extra)
+  tex.print(S.cct, ftoks .. head_tokens .. ctx.head_extra .. undefined_first(source, ctx))
   local tail = ctx.tail_extra .. "\\par\\egroup\\endgroup" .. S.tail(ctx)
   if callback.find("process_input_buffer") then
     -- `tex.print` does not run the line filters a file read runs (ctex/luatexja ends a line whose
