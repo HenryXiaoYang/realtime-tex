@@ -107,13 +107,13 @@ impl Session {
                 }
                 if reasons.is_empty() && derivable {
                     match self.derive_context(fb, span, layout, &shape) {
-                        Some((parent, anchor, after, json)) => {
+                        Ok((parent, anchor, after, json)) => {
                             // negative context ids never collide with unit ids
                             seq = -(span.id.0 as i64);
                             ctx = Some(json);
                             derived_from = Some((parent, anchor, after));
                         }
-                        None => reasons.push("NoContext".into()),
+                        Err(r) => reasons.push(reason_str(&r)),
                     }
                 } else {
                     reasons.push("NoContext".into());
@@ -263,15 +263,20 @@ impl Session {
     /// borrowed context (the other half of a split, the previous new paragraph), so the new
     /// unit follows what precedes it instead of landing on a heading or on the other half. The
     /// next layout replaces the borrowed context with a captured one. Returns (unit the context
-    /// came from, span the rows are placed against, whether they follow it, context).
+    /// came from, span the rows are placed against, whether they follow it, context), or why
+    /// there is none.
     pub(super) fn derive_context(
         &self,
         fb: &FileBuf,
         span: &Span,
         layout: &LayoutStore,
         shape: &UnitShape,
-    ) -> Option<(ParaId, ParaId, bool, serde_json::Value)> {
-        let idx = fb.spans.iter().position(|sp| sp.id == span.id)?;
+    ) -> Result<(ParaId, ParaId, bool, serde_json::Value), Reason> {
+        let idx = fb
+            .spans
+            .iter()
+            .position(|sp| sp.id == span.id)
+            .ok_or(Reason::NoContext)?;
         let usable = |sp: &Span| -> Option<&EngineUnit> {
             if sp.kind != SpanKind::Body {
                 return None;
@@ -298,14 +303,20 @@ impl Session {
         // the context: the nearest paragraph unit before (after when there is none)
         let ctx_before = fb.spans[..idx]
             .iter()
+            .enumerate()
             .rev()
-            .find_map(|sp| usable(sp).map(|eu| (sp.id, eu)));
-        let (parent, eu, ctx_after) = match ctx_before {
-            Some((id, eu)) => (id, eu, false),
+            .find_map(|(i, sp)| usable(sp).map(|eu| (i, sp.id, eu)));
+        let (between, parent, eu, ctx_after) = match ctx_before {
+            Some((i, id, eu)) => (i + 1..idx, id, eu, false),
             None => fb.spans[idx + 1..]
                 .iter()
-                .find_map(|sp| usable(sp).map(|eu| (sp.id, eu, true)))?,
+                .find_map(|sp| usable(sp).map(|eu| (0..idx, sp.id, eu, true)))
+                .ok_or(Reason::NoContext)?,
         };
+        // inside an environment that is still being typed, whose margins the neighbour lacks
+        if fb.spans[between].iter().any(|sp| fb.leaves_env_open(sp)) {
+            return Err(Reason::UnbalancedEnvironment);
+        }
         // the anchor: the nearest span before with rows, whatever its kind, or one live on a
         // borrowed context (a split's halves are routed in document order within one edit: the
         // second chains onto the first before its result exists; the engine delivers them in
@@ -353,7 +364,7 @@ impl Session {
                 json["name"] = serde_json::Value::Null;
             }
         }
-        Some((parent, anchor, after, json))
+        Ok((parent, anchor, after, json))
     }
 
     /// What the allow-list says about the unit's source. In probe mode, vocabulary it does not

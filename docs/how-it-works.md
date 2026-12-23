@@ -51,8 +51,9 @@ arrives, it replaces everything.
 ## Units: what gets re-typeset
 
 rtex splits each source file into *spans*: stretches of text between blank lines, plus
-environments and headings. Each span corresponds to one *unit* that LuaLaTeX typesets as a
-whole:
+environments and headings. An environment that nothing closes (its `\end` is not typed yet) is
+one span up to the next blank line, so the units after it stay live. Each span corresponds to
+one *unit* that LuaLaTeX typesets as a whole:
 
 | Unit | Examples |
 |---|---|

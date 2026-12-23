@@ -565,3 +565,70 @@ fn a_brace_the_scan_cannot_close_ends_at_a_blank_line() {
         assert_eq!(bodies, [line, "Second.", "Third."], "{line}");
     }
 }
+
+#[test]
+fn an_environment_being_typed_leaves_the_spans_after_it_alone() {
+    let texts = |fb: &FileBuf| -> Vec<String> {
+        fb.spans
+            .iter()
+            .map(|s| fb.text[s.range.clone()].trim().to_string())
+            .collect()
+    };
+    let doc = "\\documentclass{article}\n\\begin{document}\nFirst.\n\nSecond.\n\n\\section{S}\nThird.\n\n\\begin{quote}\nQuoted.\n\\end{quote}\n\\setlength{\\parskip}{1pt}\n\nLast.\n\\end{document}\n";
+    for typed in [
+        "\n\n\\begin{itemize}\n\\item a\n\n\\item b\n\\end{itemize}",
+        "\n\n\\begin{quote}\nA \\begin{center}b\n\nc\\end{center}\n\\end{quote}",
+        "\n\n\\begin{verbatim}\n\\begin{quote}\n\n%\n\\end{verbatim}",
+    ] {
+        let mut ids = IdAllocator(0);
+        let mut fb = FileBuf::new(doc, &mut ids, 1);
+        let at = doc.find("First.").unwrap() + "First.".len();
+        let after: Vec<ParaId> = fb.spans[2..].iter().map(|s| s.id).collect();
+        for (i, c) in typed.char_indices() {
+            fb.apply(
+                &Edit {
+                    start_byte: at + i,
+                    end_byte: at + i,
+                    text: c.to_string(),
+                },
+                &mut ids,
+                2 + i as u64,
+            );
+            let got: Vec<_> = fb.spans.iter().map(|s| (s.range.clone(), s.kind)).collect();
+            assert_eq!(
+                got,
+                segment(&fb.text, &fb.rules),
+                "after {:?}",
+                &typed[..=i]
+            );
+            let tail: Vec<ParaId> = fb.spans[fb.spans.len() - after.len()..]
+                .iter()
+                .map(|s| s.id)
+                .collect();
+            assert_eq!(tail, after, "after {:?}: {:?}", &typed[..=i], texts(&fb));
+        }
+        assert_eq!(texts(&fb)[2], typed.trim());
+    }
+}
+
+#[test]
+fn an_end_typed_far_below_its_begin_closes_it() {
+    let doc = "\\documentclass{article}\n\\begin{document}\n\\begin{quote}\nA.\n\nB.\n\nC.\n\nD.\n\\end{document}\n";
+    let mut ids = IdAllocator(0);
+    let mut fb = FileBuf::new(doc, &mut ids, 1);
+    assert_eq!(fb.spans.len(), 6);
+    assert!(fb.leaves_env_open(&fb.spans[1]));
+    let at = doc.find("C.").unwrap() + 2;
+    fb.apply(
+        &Edit {
+            start_byte: at,
+            end_byte: at,
+            text: "\n\\end{quote}".into(),
+        },
+        &mut ids,
+        2,
+    );
+    assert_eq!(fb.spans.len(), 4);
+    assert!(!fb.leaves_env_open(&fb.spans[1]));
+    assert!(fb.text[fb.spans[1].range.clone()].ends_with("\\end{quote}\n"));
+}

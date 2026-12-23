@@ -112,7 +112,7 @@ impl FileBuf {
                     + delta) as usize;
                 let keep_prefix = if lo_is_preamble { lo + 1 } else { lo };
                 let mut units = Vec::new();
-                if segment_body(&self.text, win_start, win_end, &mut units, &self.rules) {
+                if segment_body(&self.text, win_start, win_end, &mut units, &self.rules, &[]).0 {
                     (keep_prefix, units, if hi_is_trailer { hi } else { hi + 1 })
                 } else {
                     full()
