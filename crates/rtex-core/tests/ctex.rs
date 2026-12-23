@@ -79,3 +79,27 @@ fn cjk_verbatim_material_keeps_its_lines() {
         "differ from the full run: {differing:?}"
     );
 }
+
+/// A chapter that starts after a blank page: the `\hbox{}` `\cleardoublepage` puts on that page is
+/// no row of the chapter's unit, although luatexja puts a whatsit into it. With it the live chapter
+/// was placed at the top of the blank page. `\appendix` changes ctex's own macros.
+#[test]
+fn a_ctex_chapter_after_a_blank_page_has_its_own_rows() {
+    let Some(units) = units_of(
+        "chapter",
+        "\\documentclass{ctexbook}",
+        "\\chapter{第一}\n正文。\n\n\\appendix\n\\chapter{附加}\n正文。",
+    ) else {
+        return;
+    };
+    let chapters = units
+        .iter()
+        .filter(|u| u.name == "heading:chapter" && u.verdict.is_some())
+        .count();
+    assert_eq!(chapters, 2, "{units:?}");
+    let differing = differing(&units);
+    assert!(
+        differing.is_empty(),
+        "differ from the full run: {differing:?}"
+    );
+}

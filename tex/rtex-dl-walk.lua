@@ -53,6 +53,11 @@ local BILLION, font_cache, tex_round, vet_glue, font_entry, glyph_index, expand 
 local function silent_whatsit(sub)
   return SILENT[sub] == true
 end
+-- An empty \hbox{} is not always an empty list: luatexja puts a user_defined whatsit in every one.
+local function draws_nothing(n)
+  while n and getid(n) == whatsit_id and silent_whatsit(getsubtype(n)) do n = getnext(n) end
+  return n == nil
+end
 -- LuaTeX's PDF backend draws only specials that start with "pdf:" or "PDF:" (case and leading
 -- spaces matter) and drops the rest with "Non-PDF special ignored!", e.g. the papersize=
 -- special a class writes under LuaLaTeX
@@ -405,7 +410,7 @@ vlist_out = function(st, box, left, top)
         local is_row = false
         local unit = nil
         -- an empty \hbox{} (page-filling material of \clearpage) is never a row
-        local empty = h == 0 and d == 0 and getlist(n) == nil
+        local empty = h == 0 and d == 0 and draws_nothing(getlist(n))
         if not st.cur and not empty then
           if st.opts.lines_at_top then
             is_row = true
