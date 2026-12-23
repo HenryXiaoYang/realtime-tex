@@ -121,7 +121,7 @@ impl Session {
                     && edit.start_byte <= sp.range.end
                     && is_setup(&fb.text[sp.range.clone()])
             });
-            let blank_lines = fb.only_blank_lines(&edit);
+            let blank_lines = fb.only_blank_lines(&edit) && !fb.in_split_env(start);
             let breaks = fb.breaks_after_envs(&edit);
             let outcome = fb.apply(&edit, &mut self.shared.ids.lock(), rev);
             let now_setup = outcome
@@ -150,7 +150,11 @@ impl Session {
             });
         }
         let t_seg = t_start.elapsed();
-        if blank_lines && outcome.touched.is_empty() && outcome.added.is_empty() {
+        if blank_lines
+            && outcome.touched.is_empty()
+            && outcome.added.is_empty()
+            && self.is_input(rel_path)
+        {
             // the second Enter of a new paragraph: the pages stay as they are
             return Ok(EditResult {
                 edit_id,
@@ -302,6 +306,18 @@ impl Session {
             .entry(rel_path.to_string())
             .or_default()
             .push((rev, line));
+    }
+
+    /// Is `path` the main file or one that a tracked file `\input`s? A host may also have opened
+    /// a file that the document only prints (`\lstinputlisting`).
+    fn is_input(&self, path: &str) -> bool {
+        let files = self.shared.files.lock();
+        path == self.shared.cfg.main_file
+            || files.values().any(|fb| {
+                crate::document::input_targets(&fb.text)
+                    .into_iter()
+                    .any(|t| crate::document::tex_file(t, |f| files.contains_key(f)) == path)
+            })
     }
 
     /// Load from disk every file the tracked files now `\input` that is not tracked yet.

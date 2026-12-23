@@ -73,7 +73,7 @@ impl FileBuf {
     }
 
     /// The edit adds or removes blank lines between two spans that keep at least one: any number
-    /// of them is one `\par` to TeX. Asked before `apply`.
+    /// of them is one `\par` to TeX, if it reads the file as text. Asked before `apply`.
     pub(crate) fn only_blank_lines(&self, edit: &Edit) -> bool {
         let next = self
             .spans
@@ -95,6 +95,24 @@ impl FileBuf {
                 &edit.text,
                 &self.text[edit.end_byte..to],
             ])
+    }
+
+    /// Does an environment other than `document` hold byte `at`? By a count of its `\begin`s and
+    /// `\end`s, for one that the spans do not show: a listing split at a blank line, where the
+    /// number of blank lines matters.
+    pub(crate) fn in_split_env(&self, at: usize) -> bool {
+        let (before, after) = self.text.split_at(at);
+        let mut open: std::collections::HashMap<&str, i32> = Default::default();
+        for (mark, step) in [("\\begin{", 1), ("\\end{", -1)] {
+            for part in before.split(mark).skip(1) {
+                if let Some((env, _)) = part.split_once('}') {
+                    *open.entry(env).or_default() += step;
+                }
+            }
+        }
+        open.iter().any(|(env, n)| {
+            *n > 0 && *env != "document" && after.contains(&format!("\\end{{{env}}}"))
+        })
     }
 
     /// The environments an edit touches, each with whether a blank line follows it: the
