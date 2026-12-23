@@ -42,7 +42,7 @@ once it compiles without an error.
 | The preamble (packages, settings, macro definitions) | The live engine restarts with the new preamble (about 1–2 s). |
 | `\tableofcontents`, `\listoffigures`, `\printbibliography`, `\printindex` | Generated from the auxiliary files. |
 | `wrapfigure`, multicolumn text, a figure or table inside another environment (a `proof`, a list) | Placed by the page builder, not by the paragraph. |
-| The paragraph right after a `wrapfigure`, and headings, lists or theorems beside the figure | That paragraph's first line holds the figure, and rtex replays the short lines beside it for plain paragraphs only: the other ones are live. |
+| The paragraph right after a `wrapfigure`, and headings, lists, theorems or new paragraphs beside the figure | That paragraph's first line holds the figure, and rtex replays the short lines beside it for the plain paragraphs of the last layout only: those are live. |
 | A paragraph with a float in it (no blank line before `\begin{figure}`), the text after the float included | The float leaves the paragraph and the text on both sides of it is one paragraph. With a blank line before and after the float, all three are live. |
 | Setup lines on their own between paragraphs (`\newcommand`, `\setlength`, `\definecolor`, `\lstset`, …) | rtex loads them with the preamble, so macros defined there work live everywhere. Editing them is like editing the preamble: the live engine restarts. |
 | A macro definition next to text (`\newcommand`, `\DeclareRobustCommand`, `\def` in a paragraph or right after an `\end{…}`) | Its own paragraph updates live. The text after it gets the new meaning from the pass, which the edit starts. |
