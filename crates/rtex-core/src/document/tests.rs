@@ -632,3 +632,44 @@ fn an_end_typed_far_below_its_begin_closes_it() {
     assert!(!fb.leaves_env_open(&fb.spans[1]));
     assert!(fb.text[fb.spans[1].range.clone()].ends_with("\\end{quote}\n"));
 }
+
+#[test]
+fn an_environment_stored_in_an_argument_is_not_open() {
+    let kinds = |body: &str| -> Vec<(String, SpanKind)> {
+        segment(body, &SegmentRules::default())
+            .into_iter()
+            .map(|(r, k)| (body[r].trim().to_string(), k))
+            .collect()
+    };
+    let end = "\\addtocontents{toc}{\\protect\\end{adjustwidth}}";
+    for begin in [
+        "\\addtocontents{toc}{\\protect\\begin{adjustwidth}{1cm}{0cm}}% Begin",
+        "\\addtocontents{toc}{%\n  \\protect\\begin{adjustwidth}{1cm}{0cm}%\n}",
+        "\\newcommand{\\be}{\\begin{equation}}",
+        // a comment sign in a \url leaves the group count too high until the blank line
+        "\\url{a%20b}\n{\\protect\\begin{center}}",
+    ] {
+        let body = format!("{begin}\n\n\\chapter{{One}}\n\nText.\n\n{end}\n\nMore.\n");
+        assert_eq!(
+            kinds(&body),
+            [
+                (begin.to_string(), SpanKind::Body),
+                ("\\chapter{One}".to_string(), SpanKind::Heading),
+                ("Text.".to_string(), SpanKind::Body),
+                (end.to_string(), SpanKind::Body),
+                ("More.".to_string(), SpanKind::Body),
+            ]
+        );
+    }
+    // closed inside its group, or in a group that goes on: one unit
+    for whole in [
+        "{\\small\\begin{center}\na\n\nb\n\\end{center}}",
+        "\\resizebox{4cm}{!}{%\n\\begin{tabular}{l}\na\n\nb\n\\end{tabular}}",
+        "\\textbf{50\\%} \\begin{quote}\na\n\nb\n\\end{quote}",
+        "\\begin{center}\n{\\small a}\n\nb\n\\end{center}",
+        "{\\small\\begin{center}\n{\\small a}\n\nb\n\\end{center}}",
+    ] {
+        let units = kinds(whole);
+        assert_eq!(units.len(), 1, "{units:?}");
+    }
+}
