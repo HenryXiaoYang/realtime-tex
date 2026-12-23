@@ -20,9 +20,52 @@
   MiKTeX on Windows, macOS and Linux, and the READMEs point to it instead of
   `scripts/install-texlive.sh`, which stays as a development and CI tool. The error for a missing
   `lualatex` says what to install.
+- An edit made during a full compile of several passes no longer waits for all of them: the
+  compile ends after the current pass, its layout shows as `Stale`, and the next compile goes on
+  from its auxiliary files.
+- Biber runs again only when something it reads has changed (control file, databases, Biber
+  itself) or its last run failed. With a `biber.conf`, a wildcard or a remote database it always
+  runs.
+- Full compiles of long documents finish sooner: the capture record writes repeated paragraph
+  parameters and row placements faster. Its content is the same.
+- Typing no longer stalls while a finished layout is installed: it is built beside the current
+  one and swapped in.
+- The second Enter of a new paragraph no longer starts a full compile (`reasons:
+  ["unchanged"]`).
+- Finishing a half-typed command updates live even if the last full compile caught it halfway.
+- A paragraph that crashed the live engine goes back to live editing at its next edit if the last
+  full compile was clean. If it crashes again, it waits for a clean full compile.
 
 ### Fixed
 
+- Typing a command at the end of a formula or list item, before its argument was there (`\frac`
+  before `\end{equation}`), could stop the live engine. It now gives a TeX error and live editing
+  goes on.
+- Edits that needlessly waited for the full compile are live:
+  - text after an environment that an argument only stores
+    (`\addtocontents{toc}{\protect\begin{..}}`), which was read as open up to its `\end`;
+  - text below a `\begin{..}` being typed: until its `\end` is there, the environment ends at a
+    blank line and the units after it keep their place;
+  - text in files with a dot in their name (`\input{chap.01}` reads `chap.01.tex`, as TeX does),
+    which were not loaded;
+  - text that uses macros defined next to text with `\newcommand` or `\DeclareRobustCommand`;
+  - lists, theorems, proofs and quotes with a footnote, and displays with `\intertext` or a
+    number on its own line, whose rows could also be drawn on the wrong page;
+  - REVTeX paragraphs across a page break.
+- Live edits that showed something else than the full compile:
+  - a paragraph with a float in it (no blank line before the float) lost the text after the float.
+    It now waits for the full compile (`SplitParagraph`), and so does a figure or table inside
+    another environment (`FloatInEnvironment`), which reported false errors after about 50 edits;
+  - a chapter after `\appendix` read "Chapter A", and one in the front or back matter got a number;
+  - captions ignored the names set by `\renewcaptionname` or `\selectlanguage`;
+  - with ctex or luatexja, the lines of Chinese or Japanese verbatim text were joined, `lstlisting`
+    could stop the live engine, and a chapter after a blank page was placed on the page before;
+  - paragraphs inside a group begun above them (`\begingroup\small`) had the font and color
+    outside it;
+  - a blank line added or removed after an environment did not change the indent of the paragraph
+    below it;
+  - an edit made just before a new layout arrived could be typeset with another paragraph's
+    context until the next layout.
 - A figure whose file was overwritten while the document is open went back to its old size and
   picture at the next live edit in its paragraph, also after a full compile, until the live
   engine restarted. Live compiles now read an overwritten file again (found with
