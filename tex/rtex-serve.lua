@@ -503,13 +503,14 @@ function S.dispatch(req)
   elseif req.op == "labels" then
     -- \newlabel / \bibcite definitions from the last pass's aux: \r@name, \b@key
     local n = 0
-    -- token.set_macro stores an active character (the `~` of `Smith et~al.`) as a broken token:
-    -- TeX itself reads a value that has one, like the .aux: with the document's shorthands
+    -- token.set_macro stores an active character (the `~` of `Smith et~al.`) as a broken token,
+    -- keeps a second space after a command, and in LuaTeX 1.15 breaks a control symbol (`\ `): TeX
+    -- itself reads a value with one of them, like the .aux: with the document's shorthands
     local active = {}
     for c = 33, 126 do if tex.getcatcode(c) == 13 then active[#active + 1] = "%" .. string.char(c) end end
     active = #active > 0 and "[" .. table.concat(active) .. "]"
     local function define(name, value)
-      if active and value:find(active) then
+      if active and value:find(active) or value:find("\\", 1, true) then
         tex.print(S.cct, "\\begingroup\\makeatletter\\expandafter\\gdef\\csname " .. name .. "\\endcsname%")
         tex.print("{" .. value:gsub("\n", " ") .. "}\\endgroup")
       else
