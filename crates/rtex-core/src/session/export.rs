@@ -38,14 +38,17 @@ pub(super) fn run_export(s: &Shared, job: u64, out: PathBuf) {
         Ok(o) => {
             let diags = parse_log(&o.capture.log);
             let errors = diags.iter().filter(|d| d.severity == "error").count();
-            let status = if !o.capture.pdf.exists() {
+            // LaTeX that stops after a page leaves a PDF without its end, which no viewer opens
+            let has_pdf =
+                std::fs::read(&o.capture.pdf).is_ok_and(|b| b.trim_ascii_end().ends_with(b"%%EOF"));
+            let status = if !has_pdf {
                 CompileStatus::Failed
             } else if errors > 0 {
                 CompileStatus::CompiledWithErrors { count: errors }
             } else {
                 CompileStatus::Ok
             };
-            let path = if o.capture.pdf.exists() {
+            let path = if has_pdf {
                 if let Some(parent) = out.parent() {
                     let _ = std::fs::create_dir_all(parent);
                 }
@@ -60,7 +63,7 @@ pub(super) fn run_export(s: &Shared, job: u64, out: PathBuf) {
                     job_id: job,
                     path,
                     status,
-                    converged: o.aux_stable && errors == 0 && o.bib_error.is_none(),
+                    converged: has_pdf && o.aux_stable && errors == 0 && o.bib_error.is_none(),
                     passes: o.passes,
                 })
                 .ok();

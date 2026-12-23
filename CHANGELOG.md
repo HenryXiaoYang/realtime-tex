@@ -100,8 +100,9 @@
   `a`, `b`, `a` on a page the preview drew `a` in the place of `b`.
 - `rtex export` exits 1 when it writes no PDF or the document has LaTeX errors or does not
   converge; without `--check` it always exited 0. It still writes the PDF when there is one.
-- An export of a document so broken that LaTeX makes no PDF wrote the PDF of the export before it
-  and reported `CompiledWithErrors`. It now reports `Failed` and writes nothing.
+- An export of a document so broken that LaTeX makes no PDF wrote the PDF of the export before it,
+  or an unreadable one if LaTeX stopped after a page (a missing `\end{document}`), over the output
+  file, and reported `CompiledWithErrors`. It now reports `Failed` and writes nothing.
 - A wrong `RTEX_TEXDIR` (no `rtex-dl.lua` in it) is an error: `rtex doctor` reports it and
   exits 1, and a session does not open, instead of starting without rtex's support files. A
   relative `RTEX_TEXDIR` now works.
