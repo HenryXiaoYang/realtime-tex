@@ -20,3 +20,15 @@ fn a_document_with_active_characters_is_live() {
     };
     assert!(matches!(units[0].verdict, Some(Ok(()))), "{units:?}");
 }
+
+/// `\useshorthands` and `\MakeShortVerb` in the preamble make a character active before the
+/// driver's lines.
+#[test]
+fn a_character_active_in_the_preamble_is_live() {
+    let main = "\\documentclass{article}\n\\catcode`\\\"13 \\def\"{Q}\\catcode`\\:13 \\def:{R}\n\
+        \\begin{document}\nA \" and : here.\n\\end{document}\n";
+    let Some(units) = common::units("active-preamble", &[("main.tex", main)], &[]) else {
+        return;
+    };
+    assert!(matches!(units[0].verdict, Some(Ok(()))), "{units:?}");
+}

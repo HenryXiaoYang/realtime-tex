@@ -106,7 +106,7 @@ impl FastServer {
             &driver,
             format!(
                 concat!(
-                    "{}\n\\input{{{}}}\n\\newbox\\rtexbox\\newcount\\rtexcontinue\\rtexcontinue=1 \\edef\\rtexcountnum{{\\number\\allocationnumber}}\\newcatcodetable\\rtexcct{{\\makeatletter\\savecatcodetable\\rtexcct}}\n\\begin{{document}}\n",
+                    "{}\n\\input{{{}}}\n\\newbox\\rtexbox\\newcount\\rtexcontinue\\rtexcontinue=1 \\edef\\rtexcountnum{{\\number\\allocationnumber}}\\newcatcodetable\\rtexcct{{\\catcodetable\\csname catcodetable@atletter\\endcsname\\savecatcodetable\\rtexcct}}\n\\begin{{document}}\n",
                     // babel's shorthands are active characters from here on (`"` in German): the
                     // driver's own lines are read without them
                     "\\edef\\rtexdoccct{{\\the\\catcodetable}}\\catcodetable\\rtexcct\n",
