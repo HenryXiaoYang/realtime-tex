@@ -113,7 +113,7 @@ impl TexIdentity {
                 Some(d) => d.join("kpsewhich"),
                 None => PathBuf::from("kpsewhich"),
             };
-            let out = Command::new(exe).args(args).output().ok()?;
+            let out = crate::texlive::output(Command::new(exe).args(args)).ok()?;
             let s = String::from_utf8(out.stdout).ok()?.trim().to_string();
             (out.status.success() && !s.is_empty()).then_some(s)
         };

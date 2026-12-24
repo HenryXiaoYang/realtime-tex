@@ -2,7 +2,7 @@
 
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Output, Stdio};
 
 #[derive(Debug, Clone)]
 pub struct TexLive {
@@ -90,6 +90,23 @@ pub fn find_lualatex() -> Result<(Option<PathBuf>, PathBuf)> {
     Ok((bin_dir, lualatex))
 }
 
+/// `cmd.spawn()`, one at a time. On macOS a pipe is made in two steps, the second of which keeps
+/// other children from inheriting it. A process started in between holds it open, and whoever
+/// reads a finished pass's stdout to its end then waits for that process too.
+pub(crate) fn spawn(cmd: &mut Command) -> std::io::Result<Child> {
+    static STARTING: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+    let _one = STARTING.lock();
+    cmd.spawn()
+}
+
+/// `cmd.output()` started with [`spawn`].
+pub(crate) fn output(cmd: &mut Command) -> std::io::Result<Output> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    spawn(cmd)?.wait_with_output()
+}
+
 impl TexLive {
     pub fn discover() -> Result<TexLive> {
         let (bin_dir, lualatex) = find_lualatex()?;
@@ -153,4 +170,63 @@ fn which(name: &str) -> Result<PathBuf> {
         }
     }
     bail!("{name} not found")
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// Starts processes from several threads for `time`. Returns how many had a pipe as stdout,
+    /// and how many of those pipes were still open half a second after their process had ended
+    /// (a few milliseconds are normal on macOS).
+    fn held_open(
+        start: fn(&mut Command) -> std::io::Result<Child>,
+        time: Duration,
+    ) -> (usize, usize) {
+        use nix::poll::{poll, PollFd, PollFlags, PollTimeout};
+        use std::os::fd::AsFd;
+        let t0 = Instant::now();
+        std::thread::scope(|s| {
+            for _ in 0..3 {
+                s.spawn(move || {
+                    let mut others = Vec::new();
+                    while t0.elapsed() < time {
+                        others.push(start(Command::new("sleep").arg("1")).unwrap());
+                        if others.len() == 50 {
+                            others.drain(..).for_each(|mut c| {
+                                c.wait().unwrap();
+                            });
+                        }
+                    }
+                    others.iter_mut().for_each(|c| {
+                        c.wait().unwrap();
+                    });
+                });
+            }
+            let (mut all, mut held) = (0, 0);
+            while t0.elapsed() < time {
+                let mut c = start(Command::new("true").stdout(Stdio::piped())).unwrap();
+                c.wait().unwrap();
+                let out = c.stdout.take().unwrap();
+                let mut fds = [PollFd::new(out.as_fd(), PollFlags::POLLIN)];
+                poll(&mut fds, PollTimeout::from(500u16)).unwrap();
+                let closed = fds[0]
+                    .revents()
+                    .is_some_and(|r| r.contains(PollFlags::POLLHUP));
+                all += 1;
+                held += usize::from(!closed);
+            }
+            (all, held)
+        })
+    }
+
+    /// A pass's stdout ends with the pass, whatever starts beside it. Without the lock in
+    /// `spawn` this fails on macOS, now and then.
+    #[test]
+    fn a_process_started_at_the_same_moment_does_not_hold_a_pipe() {
+        let (all, held) = held_open(spawn, Duration::from_secs(2));
+        assert!(all > 0);
+        assert_eq!(held, 0, "of {all}");
+    }
 }

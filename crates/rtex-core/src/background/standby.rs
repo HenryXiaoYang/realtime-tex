@@ -59,7 +59,7 @@ impl WarmEngine {
         cmd.stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null());
-        let mut child = cmd.spawn().context("spawning standby lualatex")?;
+        let mut child = crate::texlive::spawn(&mut cmd).context("spawning standby lualatex")?;
         let stdin = child.stdin.take();
         Ok(WarmEngine {
             child,

@@ -143,7 +143,7 @@ impl FastServer {
             );
         }
         let t0 = Instant::now();
-        let mut child = cmd.spawn().context("spawning lualatex server")?;
+        let mut child = crate::texlive::spawn(&mut cmd).context("spawning lualatex server")?;
         // Connecting waits until the server has opened the response channel and written its
         // first frame. It polls the child so a crash during the preamble does not hang us.
         let conn = match transport.connect(&mut child, Duration::from_secs(120)) {
