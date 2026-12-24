@@ -90,7 +90,7 @@ pub(super) fn run_makeindex(
                 crate::paths::SEARCH_SEP
             ),
         );
-        match cmd.output() {
+        match crate::texlive::output(&mut cmd) {
             Ok(out) if !out.status.success() => {
                 log::warn!(
                     "{program} {name} failed: {}",

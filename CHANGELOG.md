@@ -103,6 +103,9 @@
 - An export of a document so broken that LaTeX makes no PDF wrote the PDF of the export before it,
   or an unreadable one if LaTeX stopped after a page (a missing `\end{document}`), over the output
   file, and reported `CompiledWithErrors`. It now reports `Failed` and writes nothing.
+- On macOS a full compile sometimes never seemed to end: the live engine, started at the same
+  moment, held the compile's output open. The first layout then failed after five minutes. rtex
+  now starts its processes one at a time.
 - A wrong `RTEX_TEXDIR` (no `rtex-dl.lua` in it) is an error: `rtex doctor` reports it and
   exits 1, and a session does not open, instead of starting without rtex's support files. A
   relative `RTEX_TEXDIR` now works.

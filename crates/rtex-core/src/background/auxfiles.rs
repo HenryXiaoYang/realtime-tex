@@ -156,7 +156,9 @@ pub(super) fn biber_input(
         }
         names.push(rest.split_once('<')?.0);
     }
-    let found = kpsewhich.arg(CONF).args(&names).output().ok()?.stdout;
+    let found = crate::texlive::output(kpsewhich.arg(CONF).args(&names))
+        .ok()?
+        .stdout;
     let found: Vec<PathBuf> = std::str::from_utf8(&found)
         .ok()?
         .lines()

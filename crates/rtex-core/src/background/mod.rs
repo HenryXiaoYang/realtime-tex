@@ -235,7 +235,7 @@ pub fn run_pass_with_runner(
             if ran_on.is_none() || *ran_on != with_bbl() {
                 *ran_on = None;
                 bib_error = None;
-                match cmd.output() {
+                match crate::texlive::output(&mut cmd) {
                     Ok(out) if !out.status.success() => {
                         log::warn!("{tool} failed: {}", String::from_utf8_lossy(&out.stderr))
                     }

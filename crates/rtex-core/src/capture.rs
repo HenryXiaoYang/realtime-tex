@@ -330,12 +330,10 @@ pub fn run_capture_with(
         format!("{hook}\\input{{{main}}}")
     });
     let t0 = Instant::now();
-    let mut child = cmd
-        .stdin(Stdio::null())
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("spawning lualatex")?;
+        .stderr(Stdio::null());
+    let mut child = crate::texlive::spawn(&mut cmd).context("spawning lualatex")?;
     let (status, stdout) = wait_within(&mut child, limit)?;
     collect_capture(
         &out_dir,
