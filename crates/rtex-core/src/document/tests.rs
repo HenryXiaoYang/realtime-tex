@@ -702,3 +702,26 @@ fn an_environment_stored_in_an_argument_is_not_open() {
         assert_eq!(units.len(), 1, "{units:?}");
     }
 }
+
+#[test]
+fn container_environments_segment_their_headings_and_paragraphs() {
+    let body = "\\begin{appendices}\n\n\\section{First appendix}\n\nProse in appendix.\n\n\
+                \\begin{itemize}\n\\item One\n\\end{itemize}\n\n\\end{appendices}\n";
+    let got: Vec<(String, SpanKind)> = segment(body, &SegmentRules::default())
+        .into_iter()
+        .map(|(r, k)| (body[r].trim().to_string(), k))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            ("\\begin{appendices}".into(), SpanKind::Env),
+            ("\\section{First appendix}".into(), SpanKind::Heading),
+            ("Prose in appendix.".into(), SpanKind::Body),
+            (
+                "\\begin{itemize}\n\\item One\n\\end{itemize}".into(),
+                SpanKind::Env
+            ),
+            ("\\end{appendices}".into(), SpanKind::Env),
+        ]
+    );
+}

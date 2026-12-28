@@ -1,7 +1,7 @@
 //! Segmentation: a file's text into spans (preamble, units, the rest), and the source the live engine typesets for one span.
 
 use super::lex::*;
-use super::{FileBuf, SegmentRules, Span, SpanKind, BLOCK_ENVS, HEADING_CMDS};
+use super::{FileBuf, SegmentRules, Span, SpanKind, BLOCK_ENVS, CONTAINER_ENVS, HEADING_CMDS};
 use crate::piccache::PICTURE_ENVS;
 use std::ops::Range;
 
@@ -19,6 +19,9 @@ enum EnvCommand<'a> {
     End(&'a str),
     /// The group around the innermost open environment closed.
     Drop,
+    /// A transparent container environment (`\begin{appendices}` / `\end{appendices}`) at outer
+    /// depth: stands as its own span without wrapping the headings and paragraphs inside it.
+    Boundary,
 }
 
 /// An open environment: its name, whether it is an inline picture, and the group depth at its
@@ -93,6 +96,17 @@ fn scan_line<'a>(
                     if let Some((name, after)) =
                         tail.strip_prefix('{').and_then(|arg| arg.split_once('}'))
                     {
+                        if depth == 0 && envs.is_empty() && CONTAINER_ENVS.contains(&name) {
+                            if cursor > trimmed_start {
+                                return (cursor, depth, commands);
+                            }
+                            commands.push(EnvCommand::Boundary);
+                            cursor = line.len() - after.len();
+                            if !strip_comment(after).trim().is_empty() {
+                                return (cursor, depth, commands);
+                            }
+                            continue;
+                        }
                         if word == "begin" {
                             envs.push((name, depth, Some(commands.len())));
                             commands.push(EnvCommand::Begin(cursor, name, depth));
@@ -249,9 +263,10 @@ pub(super) fn segment_body(
         let begins = || {
             commands.iter().filter_map(|command| match *command {
                 EnvCommand::Begin(pos, name, _) => Some((pos, name)),
-                EnvCommand::End(_) | EnvCommand::Drop => None,
+                EnvCommand::End(_) | EnvCommand::Drop | EnvCommand::Boundary => None,
             })
         };
+        let boundary = commands.iter().any(|c| matches!(c, EnvCommand::Boundary));
         let has_begin = begins().next().is_some();
         let heading = heading_name(stripped);
         // a picture environment opened while a paragraph is open (text before it in this span
@@ -283,8 +298,10 @@ pub(super) fn segment_body(
                 split_pending = false;
                 continue;
             }
-            let starts_new =
-                cur_start.is_none() || (heading.is_some() && !heading_open) || split_pending;
+            let starts_new = cur_start.is_none()
+                || (heading.is_some() && !heading_open)
+                || boundary
+                || split_pending;
             if starts_new {
                 // a heading command starts a new unit even without a blank line, and a unit ends
                 // after a heading or a block environment
@@ -292,15 +309,18 @@ pub(super) fn segment_body(
                     flush(out, s, start, cur_kind);
                 }
                 cur_start = Some(start);
-                cur_kind = if heading.is_some() {
+                cur_kind = if boundary {
+                    SpanKind::Env
+                } else if heading.is_some() {
                     SpanKind::Heading
                 } else {
                     SpanKind::Body
                 };
-                heading_open = heading.is_some();
-                run_in = heading.is_some_and(|name| rules.run_in.iter().any(|h| h == name));
+                heading_open = heading.is_some() && !boundary;
+                run_in =
+                    !boundary && heading.is_some_and(|name| rules.run_in.iter().any(|h| h == name));
                 title_pending = false;
-                split_pending = false;
+                split_pending = boundary;
             } else if title_pending && !crate::eligibility::labels_only(stripped) {
                 title_pending = false;
             }
@@ -350,6 +370,7 @@ pub(super) fn segment_body(
                     env_stack.pop();
                     open_envs.pop();
                 }
+                EnvCommand::Boundary => {}
             }
         }
     }

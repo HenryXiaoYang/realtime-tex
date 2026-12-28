@@ -50,17 +50,34 @@ pub struct Policy {
 impl Policy {
     /// Derive package facts and theorem environments from the document preamble.
     pub fn from_preamble(preamble: &str, trusted: &[String], unit_envs: &[String]) -> Policy {
+        Self::from_preamble_in(preamble, &[], trusted, unit_envs)
+    }
+
+    /// Derive package facts and theorem environments from the preamble and any project-local
+    /// `.cls`/`.sty` files loaded from `search_dirs`.
+    pub fn from_preamble_in(
+        preamble: &str,
+        search_dirs: &[&std::path::Path],
+        trusted: &[String],
+        unit_envs: &[String],
+    ) -> Policy {
         let text = strip_comments(preamble);
+        let styles = local_style_sources(&text, search_dirs);
+        let combined = if styles.is_empty() {
+            text.clone()
+        } else {
+            format!("{styles}\n{text}")
+        };
         let has_pkg = |name: &str| -> bool {
             let mut idx = 0;
-            while let Some(p) = text[idx..].find("\\usepackage") {
+            while let Some(p) = combined[idx..].find("\\usepackage") {
                 let s = idx + p;
-                let rest = &text[s..];
-                let end = rest.find('\n').map(|e| s + e).unwrap_or(text.len());
+                let rest = &combined[s..];
+                let end = rest.find('\n').map(|e| s + e).unwrap_or(combined.len());
                 // the braced list may follow an optional argument
-                if let Some(bo) = text[s..end.max(s)].find('{') {
-                    if let Some(bc) = text[s + bo..].find('}') {
-                        if text[s + bo + 1..s + bo + bc]
+                if let Some(bo) = combined[s..end.max(s)].find('{') {
+                    if let Some(bc) = combined[s + bo..].find('}') {
+                        if combined[s + bo + 1..s + bo + bc]
                             .split(',')
                             .any(|n| n.trim() == name)
                         {
@@ -70,13 +87,15 @@ impl Policy {
                 }
                 idx = s + 11;
             }
-            text.contains(&format!("\\RequirePackage{{{name}}}"))
+            usepackages(&combined)
+                .into_iter()
+                .any(|(_, names)| names.iter().any(|n| n == name))
         };
         let mut theorem_envs = BTreeSet::new();
         let mut idx = 0;
-        while let Some(p) = text[idx..].find("\\newtheorem") {
+        while let Some(p) = combined[idx..].find("\\newtheorem") {
             let s = idx + p + "\\newtheorem".len();
-            let rest = &text[s..];
+            let rest = &combined[s..];
             let rest = rest.strip_prefix('*').unwrap_or(rest);
             if let Some(b) = rest.strip_prefix('{') {
                 if let Some(e) = b.find('}') {
@@ -90,9 +109,9 @@ impl Policy {
         }
         let mut list_envs = BTreeSet::new();
         let mut idx = 0;
-        while let Some(p) = text[idx..].find("\\newlist") {
+        while let Some(p) = combined[idx..].find("\\newlist") {
             let s = idx + p + "\\newlist".len();
-            if let Some(b) = text[s..].trim_start().strip_prefix('{') {
+            if let Some(b) = combined[s..].trim_start().strip_prefix('{') {
                 if let Some(e) = b.find('}') {
                     list_envs.insert(b[..e].trim().to_string());
                 }
@@ -100,7 +119,7 @@ impl Policy {
             idx = s;
         }
         let mut packages = BTreeSet::new();
-        for (opts, names) in usepackages(&text) {
+        for (opts, names) in usepackages(&combined) {
             for n in names {
                 packages.insert(n.clone());
                 if n == "xcolor" && opts.iter().any(|o| o == "table") {
@@ -136,11 +155,11 @@ impl Policy {
             standalone_class: document_class(&text) == Some("standalone"),
             own_headings: ["subsection", "subsubsection"]
                 .into_iter()
-                .filter(|h| redefines(&text, h))
+                .filter(|h| redefines(&combined, h))
                 .collect(),
         };
         trust_user_macros(&mut policy, &text);
-        trust_user_environments(&mut policy, &text);
+        trust_user_environments(&mut policy, &combined);
         policy
     }
 
@@ -251,6 +270,9 @@ fn trust_user_environments(policy: &mut Policy, text: &str) {
     // is a block unit itself (the capture tags it like a theorem); otherwise it is typeset
     // inside the paragraph that uses it.
     for (name, nargs, begin, end) in user_environment_definitions(text) {
+        if name.contains('@') || begin.contains('@') || end.contains('@') {
+            continue;
+        }
         let mut b = format!("{begin} x {end}");
         for k in 1..=nargs {
             b = b.replace(&format!("#{k}"), "x");
@@ -285,6 +307,90 @@ fn trust_user_environments(policy: &mut Policy, text: &str) {
     }
 }
 
+/// Comment-stripped contents of any project-local `.cls` and `.sty` files referenced (directly or
+/// transitively) by `preamble` inside `search_dirs`.
+fn local_style_sources(preamble: &str, search_dirs: &[&std::path::Path]) -> String {
+    if search_dirs.is_empty() {
+        return String::new();
+    }
+    let mut visited = std::collections::BTreeSet::new();
+    let mut queue = std::collections::VecDeque::from([preamble.to_string()]);
+    let mut out = String::new();
+    while let Some(cur) = queue.pop_front() {
+        if visited.len() >= 16 {
+            break;
+        }
+        for (ext, names) in style_requests(&cur) {
+            for name in names {
+                let rel = format!("{name}.{ext}");
+                if !crate::paths::inside_project(&rel) {
+                    continue;
+                }
+                let Some(path) = search_dirs
+                    .iter()
+                    .map(|d| d.join(&rel))
+                    .find(|p| p.is_file())
+                else {
+                    continue;
+                };
+                let key = std::fs::canonicalize(&path).unwrap_or(path.clone());
+                if !visited.insert(key) {
+                    continue;
+                }
+                if let Ok(raw) = std::fs::read_to_string(&path) {
+                    let clean = strip_comments(&raw);
+                    out.push_str(&clean);
+                    out.push('\n');
+                    queue.push_back(clean);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Class (`cls`) and package (`sty`) names requested by `text`.
+fn style_requests(text: &str) -> Vec<(&'static str, Vec<String>)> {
+    let mut out = Vec::new();
+    for (key, ext) in [
+        ("\\documentclass", "cls"),
+        ("\\LoadClassWithOptions", "cls"),
+        ("\\LoadClass", "cls"),
+        ("\\usepackage", "sty"),
+        ("\\RequirePackageWithOptions", "sty"),
+        ("\\RequirePackage", "sty"),
+    ] {
+        let mut idx = 0;
+        while let Some(p) = text[idx..].find(key) {
+            let s = idx + p + key.len();
+            if text[s..].starts_with(|c: char| c.is_ascii_alphabetic()) {
+                idx = s;
+                continue;
+            }
+            let mut r = text[s..].trim_start();
+            if let Some(after) = r.strip_prefix('[') {
+                if let Some(e) = after.find(']') {
+                    r = after[e + 1..].trim_start();
+                }
+            }
+            if let Some(after) = r.strip_prefix('{') {
+                if let Some(e) = after.find('}') {
+                    let names: Vec<String> = after[..e]
+                        .split(',')
+                        .map(|n| n.trim().to_string())
+                        .filter(|n| !n.is_empty())
+                        .collect();
+                    if !names.is_empty() {
+                        out.push((ext, names));
+                    }
+                }
+            }
+            idx = s;
+        }
+    }
+    out
+}
+
 /// The name in `\documentclass[opts]{name}`.
 fn document_class(text: &str) -> Option<&str> {
     let rest = text[text.find("\\documentclass")? + "\\documentclass".len()..].trim_start();
@@ -297,13 +403,24 @@ fn document_class(text: &str) -> Option<&str> {
 }
 
 /// `\usepackage[opts]{a,b}` / `\RequirePackage` occurrences as (options, names), and
-/// `\documentclass`: commands a class provides are allowed like a package's.
+/// `\documentclass` / `\LoadClass`: commands a class provides are allowed like a package's.
 pub(super) fn usepackages(text: &str) -> Vec<(Vec<String>, Vec<String>)> {
     let mut out = Vec::new();
-    for key in ["\\usepackage", "\\RequirePackage", "\\documentclass"] {
+    for key in [
+        "\\usepackage",
+        "\\RequirePackageWithOptions",
+        "\\RequirePackage",
+        "\\documentclass",
+        "\\LoadClassWithOptions",
+        "\\LoadClass",
+    ] {
         let mut idx = 0;
         while let Some(p) = text[idx..].find(key) {
             let s = idx + p + key.len();
+            if text[s..].starts_with(|c: char| c.is_ascii_alphabetic()) {
+                idx = s;
+                continue;
+            }
             let rest = text[s..].trim_start();
             let mut opts = Vec::new();
             let mut r = rest;

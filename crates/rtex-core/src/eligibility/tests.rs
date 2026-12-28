@@ -632,3 +632,35 @@ fn a_changed_definition_next_to_text() {
         assert_eq!(definitions_changed(old, &new), changed, "{new}");
     }
 }
+
+#[test]
+fn local_class_and_style_files_contribute_theorems_and_packages() {
+    let dir = std::env::temp_dir().join(format!("rtex-local-cls-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("customthesis.cls"),
+        "\\LoadClass[12pt]{article}\n\
+         \\RequirePackage{amsmath, graphicx}\n\
+         \\RequirePackage{customhelper}\n\
+         \\newtheorem{Theorem}{Theorem}[section]\n\
+         \\newtheorem{Lemma}[Theorem]{Lemma}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("customhelper.sty"),
+        "\\RequirePackage{booktabs}\n\\newlist{checklist}{itemize}{1}\n",
+    )
+    .unwrap();
+    let p = Policy::from_preamble_in(
+        "\\documentclass{customthesis}\n",
+        &[dir.as_path()],
+        &[],
+        &[],
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(p.theorem_envs.contains("Theorem"));
+    assert!(p.theorem_envs.contains("Lemma"));
+    assert!(p.list_envs.contains("checklist"));
+    assert!(p.amsmath && p.graphicx && p.booktabs);
+}

@@ -1,13 +1,12 @@
 //! Editing a session's documents: applying an edit, routing the touched units to the live engine or the background, and tracking the files a document pulls in.
 
-use super::config::*;
 use super::diag::*;
 use super::events::*;
 use super::pass_standby::*;
 use super::state::*;
 use super::Session;
 use crate::document::{Edit, EditOutcome, FileBuf, ParaId, Revision};
-use crate::eligibility::{definitions_changed, Policy};
+use crate::eligibility::definitions_changed;
 use crate::engine::FastServer;
 use anyhow::{anyhow, Result};
 use rtex_dl::DisplayList;
@@ -385,13 +384,7 @@ impl Session {
             *self.shared.preamble_inputs.lock() =
                 preamble_input_set(&texts, &self.shared.cfg.main_file);
             *self.shared.inputted.lock() = crate::document::inputted_files(&texts);
-            let mut policy = Policy::from_preamble(
-                &preamble,
-                &self.shared.cfg.trusted_macros,
-                &self.shared.cfg.unit_envs,
-            );
-            policy.permissive = self.shared.cfg.eligibility == EligibilityMode::Probe;
-            policy.math_owner_attribute = self.shared.cfg.math_owner_attribute;
+            let policy = super::build_policy(&preamble, &self.shared.cfg, &self.shared.tl);
             let rules = policy.segment_rules();
             *self.shared.policy.lock() = policy;
             drop(files);
@@ -454,7 +447,12 @@ impl Session {
                 let (req, reasons) =
                     self.route_span(rel_path, &files, fb, span, rev, edit_id, &layout, &policy);
                 let live = req.is_some();
+                let deferred_meta_changed = layout.unit(id).is_some_and(|eu| eu.deferred_body)
+                    && layout.snapshot_text(id).is_some_and(|old| {
+                        crate::layout::deferred_meta_changed(old, &fb.text[span.range.clone()])
+                    });
                 any_background |= !live
+                    || deferred_meta_changed
                     || layout
                         .snapshot_text(id)
                         .is_some_and(|old| definitions_changed(old, &fb.text[span.range.clone()]));
