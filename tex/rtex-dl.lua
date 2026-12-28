@@ -26,7 +26,7 @@ end
 local node = node
 local D = node.direct
 local todirect = D.todirect
-local getid, getnext, getlist, getfield, getsubtype = D.getid, D.getnext, D.getlist, D.getfield, D.getsubtype
+local getid, getnext, getlist, getsubtype = D.getid, D.getnext, D.getlist, D.getsubtype
 local getwhd, getwidth = D.getwhd, D.getwidth
 local getfont, getchar, getkern, getshift = D.getfont, D.getchar, D.getkern, D.getshift
 local getglue, getexpansion, getoffsets = D.getglue, D.getexpansion, D.getoffsets
@@ -125,30 +125,35 @@ end
 -- A glyph run is a flat integer array (char, glyph index, x, width per glyph) packed once at
 -- flush time with a cached repeated format: cheaper than one string.pack per glyph (E22).
 local RUN_FMT = setmetatable({}, { __index = function(t, k) local f = "<" .. ("I4I4i4i4"):rep(k); t[k] = f; return f end })
+local RUN_RECORD_FMT = setmetatable({}, { __index = function(t, k)
+  local f = "<BI4I4i4i4I4" .. ("I4I4i4i4"):rep(k)
+  t[k] = f
+  return f
+end })
 local RUN_CHUNK = 256  -- glyphs per pack call (bounds the format string and the unpack size)
 local unpack = table.unpack
 function State:bin_flush_run()
   local run = self.run
-  if run then
+  if run and self.rn > 0 then
     local k = self.rn
     local n = k // 4
     self.glyphs = self.glyphs + n
-    local head = pack("<I4i4i4I4", self.run_font, self.run_y, self.run_ef, n)
-    local body
     if n <= RUN_CHUNK then
-      body = pack(RUN_FMT[n], unpack(run, 1, k))
+      self.buf[#self.buf + 1] = pack(RUN_RECORD_FMT[n], 0x20, 16 + k * 4,
+        self.run_font, self.run_y, self.run_ef, n, unpack(run, 1, k))
     else
-      local parts, np = {}, 0
+      local parts, np = { pack("<BI4I4i4i4I4", 0x20, 16 + k * 4, self.run_font, self.run_y, self.run_ef, n) }, 1
       for i = 1, k, RUN_CHUNK * 4 do
         local j = i + RUN_CHUNK * 4 - 1
         if j > k then j = k end
         np = np + 1
         parts[np] = pack(RUN_FMT[(j - i + 1) // 4], unpack(run, i, j))
       end
-      body = concat(parts, "", 1, np)
+      self.buf[#self.buf + 1] = concat(parts, "", 1, np)
     end
-    self.buf[#self.buf + 1] = pack("<Bs4", 0x20, head .. body)
-    self.run = nil
+    -- The table is kept and refilled from index 1: a page allocated one per run, ~100 tables and
+    -- their growth reallocations, which was most of what a page walk allocated. `rn` is what says
+    -- whether the run holds anything; a flush of the empty kept table must write no record.
     self.rn = 0
   end
 end
@@ -164,7 +169,7 @@ function State:emit(item)
       local f, y, ef = item[2], item[6], item[8] or 0
       if not self.run or f ~= self.run_font or y ~= self.run_y or ef ~= self.run_ef then
         self:bin_flush_run()
-        self.run, self.rn, self.run_font, self.run_y, self.run_ef = {}, 0, f, y, ef
+        self.run, self.rn, self.run_font, self.run_y, self.run_ef = self.run or {}, 0, f, y, ef
       end
       local n = self.rn
       local run = self.run
@@ -252,19 +257,19 @@ local hlist_out, vlist_out =
   dofile(kpse.find_file("rtex-dl-walk.lua", "lua") or "rtex-dl-walk.lua")(State, F)
 
 function State:begin_line(n, par, line, x, baseline, w, h, d, unit)
-  local gs = getfield(n, "glue_set")
+  local gs, order, sign = getglue(n)
   if self.bin then
     self.nlines = self.nlines + 1
     self.cur = true
     self:bin_rec(0x10, pack("<i4i4i4i4i4i4i4dBB", par or 0, line or 0, x, baseline, w, h, d, gs or 0.0,
-      getfield(n, "glue_sign") or 0, getfield(n, "glue_order") or 0))
+      sign or 0, order or 0))
     if unit then
       local row_of = self.opts.row_of
       self:bin_rec(0x12, pack("<i4i4", unit, row_of and row_of(unit, par, line, x, baseline, w, h, d) or 0))
     end
   else
     self.cur = { par = par, i = line, x = x, y = baseline, w = w, h = h, d = d, unit = unit,
-                 gs = gs, gsign = getfield(n, "glue_sign"), gorder = getfield(n, "glue_order"), items = {} }
+                 gs = gs, gsign = sign, gorder = order, items = {} }
   end
   for _, id in ipairs(stack_ids(self.cs)) do
     for _, data in ipairs(self.cs[id]) do self:emit({ "c", id, 1, data }) end

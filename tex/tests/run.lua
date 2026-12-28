@@ -104,6 +104,21 @@ node.direct = node.direct or setmetatable({
   getlist = field("list"), getsubtype = field("subtype"), getfield = function(n, k) return n[k] end,
   getwidth = dim("width"), getshift = dim("shift"),
   getwhd = function(n) return n.width or 0, n.height or 0, n.depth or 0 end,
+  -- is_glyph(n) -> character, font for a glyph; false, node type otherwise
+  is_glyph = function(n)
+    if n.id == 29 then return n.char or 0, n.font end
+    return false, n.id
+  end,
+  -- a vlist is walked with traverse(head) -> node, id, subtype
+  traverse = function(head)
+    local n = head
+    return function()
+      if not n then return nil end
+      local cur = n
+      n = cur.next
+      return cur, cur.id, cur.subtype
+    end
+  end,
 }, { __index = function() return function() end end })
 node.type = node.type or function(id) return node.types()[id] end
 font = font or { getfont = function() return nil end }

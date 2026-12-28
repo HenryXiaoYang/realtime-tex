@@ -6,13 +6,15 @@
 -- rtex-capture.lua, and defines the two callbacks on C.
 return function(C, params)
 local GLYPH, WHATSIT, WHATSITS = node.id("glyph"), node.id("whatsit"), node.whatsits()
+local D = node.direct
+local HLIST = node.id("hlist")
 local FLAGGED = {}
 for _, name in ipairs({ "ins", "mark", "adjust", "dir", "hlist", "vlist", "rule", "math" }) do FLAGGED[node.id(name)] = name end
 local MMODE
 for k, v in pairs(tex.getmodevalues()) do if v == "math" then MMODE = k end end
 local function scan_flags(head)
   local flags, glyphs = {}, 0
-  for _, t, sub in node.direct.traverse(node.direct.todirect(head)) do
+  for _, t, sub in D.traverse(D.todirect(head)) do
     if t == GLYPH then glyphs = glyphs + 1
     elseif t == WHATSIT then
       local st = WHATSITS[sub] or tostring(sub)
@@ -62,16 +64,13 @@ function C.post_linebreak(head, groupcode)
   C.stack[#C.stack] = nil
   local p = C.paras[seq]
   local i = 0
-  local hl = node.id("hlist")
   local unit = p and p.unit
-  for n in node.traverse(head) do
-    if n.id == hl then
-      i = i + 1
-      node.set_attribute(n, C.attr_par, seq)
-      node.set_attribute(n, C.attr_line, i)
-      -- the line boxes are built here, possibly after the group the paragraph started in
-      if unit then node.set_attribute(n, C.attr_unit, unit) end
-    end
+  for n in D.traverse_id(HLIST, D.todirect(head)) do
+    i = i + 1
+    D.set_attribute(n, C.attr_par, seq)
+    D.set_attribute(n, C.attr_line, i)
+    -- the line boxes are built here, possibly after the group the paragraph started in
+    if unit then D.set_attribute(n, C.attr_unit, unit) end
   end
   if p then p.lines = i end
   return true

@@ -16,20 +16,19 @@ end
 
 local node = node
 local D = node.direct
-local todirect = D.todirect
 local getid, getnext, getlist, getfield, getsubtype = D.getid, D.getnext, D.getlist, D.getfield, D.getsubtype
 local getwhd, getwidth = D.getwhd, D.getwidth
-local getfont, getchar, getkern, getshift = D.getfont, D.getchar, D.getkern, D.getshift
+local is_glyph, traverse = D.is_glyph, D.traverse
+local getkern, getshift = D.getkern, D.getshift
 local getglue, getexpansion, getoffsets = D.getglue, D.getexpansion, D.getoffsets
 local getattribute = D.getattribute or D.get_attribute
-local getdisc, getdata = D.getdisc, D.getdata
+local getdisc = D.getdisc
 local getleader = D.getleader
 local floor, ceil = math.floor, math.ceil
-local pack, concat = string.pack, table.concat
 
 local T = {}
 for id, name in pairs(node.types()) do T[name] = id end
-local glyph_id, glue_id, kern_id, margin_kern_id = T.glyph, T.glue, T.kern, T.margin_kern
+local glue_id, kern_id, margin_kern_id = T.glue, T.kern, T.margin_kern
 local hlist_id, vlist_id, rule_id, disc_id, math_id = T.hlist, T.vlist, T.rule, T.disc, T.math
 local whatsit_id, penalty_id, local_par_id, dir_id = T.whatsit, T.penalty, T.local_par, T.dir
 local ins_id, mark_id, adjust_id, boundary_id = T.ins, T.mark, T.adjust, T.boundary
@@ -105,15 +104,17 @@ end
 
 local hlist_out, vlist_out
 
--- Walk an hlist's content list. Returns final cur_h. `walk` is re-entered for disc replace lists.
+-- Walk an hlist's content list. Returns final cur_h.
 -- The current glyph run (binary mode) is mirrored in locals while walking; `sync_out`/`sync_in`
 -- move it to/from the state around calls that may emit records or recurse.
 hlist_out = function(st, box, left, base_v)
   local last_f, last_e = nil, nil
+  -- the current font's tables, and whether it has to go through emit_virtual (a .vf font)
+  local last_idx, last_chars, last_virtual = nil, nil, false
   local ew, ew_f, ew_ef = nil, nil, nil  -- advance-width cache for the current (font, expansion)
   local bin = st.bin
-  local g_order, g_sign, g_set = getfield(box, "glue_order"), getfield(box, "glue_sign"), getfield(box, "glue_set")
-  local box_w, box_h, box_d = getwhd(box)
+  local g_set, g_order, g_sign = getglue(box)
+  local _, box_h, box_d = getwhd(box)
   local cur_h = left
   local cur_glue, cur_g = 0.0, 0
   local run, rn, run_font, run_y, run_ef = st.run, st.rn, st.run_font, st.run_y, st.run_ef
@@ -142,14 +143,20 @@ hlist_out = function(st, box, left, base_v)
   local dstack, ddepth = nil, 0
   local n = getlist(box)
   while n do
-      local id = getid(n)
+      -- is_glyph returns (character, font) for glyphs and (false, node type) otherwise.
+      local c, id = is_glyph(n)
       local nxt = getnext(n)
-      if id == glyph_id then
-        local f, c = getfont(n), getchar(n)
+      if c then
+        local f = id
         local ef = getexpansion(n) or 0
         local xo, yo = getoffsets(n)
         if f ~= last_f then
-          last_e = font_cache[f] or font_entry(f)
+          -- The font's tables are read once per font change, not once per glyph: a field read on
+          -- a table (`e.idx`) is a string-keyed hash lookup, and this loop runs ~2400 times per
+          -- page, so the lookup belongs outside it.
+          local ne = font_cache[f] or font_entry(f)
+          last_e = ne
+          last_idx, last_chars, last_virtual = ne.idx, ne.chars, ne.virtual
           last_f = f
           if not st.fonts[f] then st:usefont(f) end
         end
@@ -168,20 +175,22 @@ hlist_out = function(st, box, left, base_v)
           ew[c] = w
         end
         if math_owner then math_owner.glyph(st, n, cur_h + (xo or 0), base_v - (yo or 0), w) end
-        if e.virtual then
+        if last_virtual then
           sync_out(); st:emit_virtual(f, c, cur_h + (xo or 0), base_v - (yo or 0), ef); sync_in()
         elseif bin then
           -- hot path: append to the current glyph run (flat integer array)
           local y = base_v - yo
           if not run or f ~= run_font or y ~= run_y or ef ~= run_ef then
             sync_out(); st:bin_flush_run()
-            run, rn, run_font, run_y, run_ef = {}, 0, f, y, ef
+            -- flush keeps the table (it has already packed its contents): refill it instead of
+            -- allocating one per run
+            run, rn, run_font, run_y, run_ef = st.run or {}, 0, f, y, ef
           end
-          local gi = e.idx[c]
+          local gi = last_idx[c]
           if gi == nil then
-            local ch = e.chars[c]
+            local ch = last_chars[c]
             gi = (ch and ch.index) or 0xFFFFFFFF
-            e.idx[c] = gi
+            last_idx[c] = gi
           end
           run[rn + 1], run[rn + 2], run[rn + 3], run[rn + 4] = c, gi, cur_h + xo, w
           rn = rn + 4
@@ -387,13 +396,11 @@ hlist_out = function(st, box, left, base_v)
 end
 
 vlist_out = function(st, box, left, top)
-  local g_order, g_sign, g_set = getfield(box, "glue_order"), getfield(box, "glue_sign"), getfield(box, "glue_set")
+  local g_set, g_order, g_sign = getglue(box)
   local box_w = getwidth(box)
   local cur_v = top
   local cur_glue, cur_g = 0.0, 0
-  local n = getlist(box)
-  while n do
-    local id = getid(n)
+  for n, id, sub in traverse(getlist(box)) do
     if id == hlist_id or id == vlist_id then
       local w, h, d = getwhd(n)
       local s = getshift(n)
@@ -438,7 +445,6 @@ vlist_out = function(st, box, left, top)
       cur_v = cur_v + d
     elseif id == rule_id then
       local w, h, d = getwhd(n)
-      local sub = getsubtype(n)
       if w == RUNNING then w = box_w end
       if h == RUNNING then h = 0 end
       if d == RUNNING then d = 0 end
@@ -467,7 +473,6 @@ vlist_out = function(st, box, left, top)
         end
       end
       rule_ht = rule_ht + cur_g
-      local sub = getsubtype(n)
       if sub >= 100 then
         local lb = getleader(n)
         if lb and getid(lb) == rule_id then
@@ -507,7 +512,6 @@ vlist_out = function(st, box, left, top)
     elseif id == kern_id then
       cur_v = cur_v + getkern(n)
     elseif id == whatsit_id then
-      local sub = getsubtype(n)
       if sub == ws_colorstack then
         st:color(getfield(n, "stack"), getfield(n, "command"), getfield(n, "data"))
       elseif sub == ws_literal then
@@ -535,7 +539,6 @@ vlist_out = function(st, box, left, top)
       st:flag("node_" .. (node.type(id) or tostring(id)))
     end
     ::vcontinue::
-    n = getnext(n)
   end
   return cur_v
 end
