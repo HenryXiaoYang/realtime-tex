@@ -30,7 +30,7 @@ pub fn run(opts: VerifyOpts) -> Result<Report> {
     println!("== verify {} ({})", project.display(), opts.main);
     // bibliography support for mixed fixtures: run biber when a .bcf shows up after the first pass
     let preamble = rtex_core::project_preamble(&project, &opts.main)?;
-    let mut policy = Policy::from_preamble(&preamble, &[], &[]);
+    let mut policy = Policy::from_preamble_in(&preamble, &[project.as_path()], &[], &[]);
     policy.permissive = opts.permissive;
     policy.math_owner_attribute = opts.math_owner_attribute;
     let unit_envs = policy.unit_envs_env();

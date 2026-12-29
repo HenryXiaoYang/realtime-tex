@@ -79,6 +79,176 @@ fn goes_on_in(file: &str, to: &SnapshotSpan) -> bool {
     })
 }
 
+/// Extract external file paths referenced by `\lstinputlisting`, `\inputminted`, or
+/// `\VerbatimInput` commands in `text`.
+fn external_listing_paths(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for raw in text.lines() {
+        let line = strip_comment(raw);
+        for (cmd, skip_braced) in [
+            ("\\lstinputlisting", 0usize),
+            ("\\VerbatimInput", 0usize),
+            ("\\inputminted", 1usize),
+        ] {
+            let mut idx = 0;
+            while let Some(p) = line[idx..].find(cmd) {
+                let s = idx + p + cmd.len();
+                if line[s..].starts_with(|c: char| c.is_ascii_alphabetic()) {
+                    idx = s;
+                    continue;
+                }
+                let mut rest = line[s..].trim_start();
+                if let Some(after) = rest.strip_prefix('*') {
+                    rest = after.trim_start();
+                }
+                if let Some(after) = rest.strip_prefix('[') {
+                    // Skip balanced `[...]` options.
+                    let mut depth = 1usize;
+                    let mut end = None;
+                    for (bi, ch) in after.char_indices() {
+                        match ch {
+                            '[' => depth += 1,
+                            ']' => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    end = Some(bi);
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    if let Some(e) = end {
+                        rest = after[e + 1..].trim_start();
+                    }
+                }
+                for _ in 0..skip_braced {
+                    if let Some(after) = rest.strip_prefix('{') {
+                        if let Some(e) = after.find('}') {
+                            rest = after[e + 1..].trim_start();
+                        }
+                    }
+                }
+                if let Some(after) = rest.strip_prefix('{') {
+                    if let Some(e) = after.find('}') {
+                        let path = after[..e].trim();
+                        if !path.is_empty() {
+                            out.push(path.to_string());
+                        }
+                    }
+                }
+                idx = s;
+            }
+        }
+    }
+    out
+}
+
+/// Normalize LaTeX body text (stripping nested `keywords` blocks, comments, and command names)
+/// into a lowercase alphanumeric string for matching against rendered display-list glyphs.
+fn normalize_deferred_body_text(inner: &str) -> String {
+    let mut body = String::new();
+    let mut in_meta = false;
+    for raw in inner.lines() {
+        let line = strip_comment(raw).trim();
+        if line.starts_with("\\begin{keywords}") || line.starts_with("\\begin{IEEEkeywords}") {
+            in_meta = !line.contains("\\end{keywords}") && !line.contains("\\end{IEEEkeywords}");
+            continue;
+        }
+        if in_meta {
+            if line.contains("\\end{keywords}") || line.contains("\\end{IEEEkeywords}") {
+                in_meta = false;
+            }
+            continue;
+        }
+        if line.starts_with("\\keywords{") {
+            continue;
+        }
+        body.push_str(line);
+        body.push(' ');
+    }
+    let mut out = String::new();
+    let bytes = body.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            i += 1;
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
+                i += 1;
+            }
+            let cmd = &body[start..i];
+            if cmd == "begin" || cmd == "end" || cmd == "label" || cmd == "ref" || cmd == "eqref" {
+                // Skip `{arg}` of structural commands so env names don't pollute body text.
+                let rest = body[i..].trim_start();
+                if let Some(after) = rest.strip_prefix('{') {
+                    if let Some(e) = after.find('}') {
+                        i = body.len() - after.len() + e + 1;
+                    }
+                }
+            }
+            continue;
+        }
+        let ch = body[i..].chars().next().unwrap();
+        if ch.is_alphanumeric() {
+            for lc in ch.to_lowercase() {
+                out.push(lc);
+            }
+        }
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// Extract lowercase alphanumeric rendered text for `uid` across `pages`.
+fn rendered_unit_text(pages: &BTreeMap<i64, Arc<DisplayList>>, uid: i64) -> String {
+    let mut out = String::new();
+    for dl in pages.values() {
+        for line in &dl.lines {
+            if line.unit != uid {
+                continue;
+            }
+            for item in &line.items {
+                if let rtex_dl::Item::Glyph { char: cp, .. } = item {
+                    if let Some(ch) = char::from_u32(*cp as u32) {
+                        if ch.is_alphanumeric() {
+                            for lc in ch.to_lowercase() {
+                                out.push(lc);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Fraction of `unit_norm` covered by 4-character grams (or exact substring for short text)
+/// present in `abs_norm`.
+fn unit_matches_body(unit_norm: &str, abs_norm: &str) -> bool {
+    if unit_norm.is_empty() || abs_norm.is_empty() {
+        return false;
+    }
+    let chars: Vec<char> = unit_norm.chars().collect();
+    if chars.len() < 4 {
+        return abs_norm.contains(unit_norm);
+    }
+    let total = chars.len() - 3;
+    let mut hits = 0usize;
+    let mut gram = String::with_capacity(16);
+    for w in chars.windows(4) {
+        gram.clear();
+        for &c in w {
+            gram.push(c);
+        }
+        if abs_norm.contains(&gram) {
+            hits += 1;
+        }
+    }
+    hits * 10 >= total * 6
+}
+
 /// Count top-level body paragraphs inside a deferred environment's inner text (blank-line
 /// separated chunks, skipping nested deferred metadata blocks such as `\begin{keywords}`).
 fn count_deferred_body_paragraphs(inner: &str) -> usize {
@@ -148,12 +318,12 @@ impl LayoutStore {
         self.snapshot_revision = snapshot_revision;
         self.units.clear();
         self.by_span.clear();
+        let changed = self.install_pages(cap)?;
         let mut per_span_count = self.units_from_capture(cap, &snapshot);
         self.claim_deferred_envs(&mut per_span_count, &snapshot);
         self.merge_composite_units(per_span_count, &snapshot);
         self.group_open_around(&snapshot);
         self.split_spans = self.find_split_spans(&snapshot);
-        let changed = self.install_pages(cap)?;
         self.snapshot_index = snapshot
             .iter()
             .enumerate()
@@ -201,59 +371,48 @@ impl LayoutStore {
         let paras: HashMap<i64, &CapturedParagraph> =
             cap.json.paragraphs.iter().map(|p| (p.seq, p)).collect();
         let known_files: HashSet<&str> = snapshot.iter().map(|s| s.file.as_str()).collect();
-        let span_by_id: HashMap<ParaId, &SnapshotSpan> =
-            snapshot.iter().map(|s| (s.id, s)).collect();
+        let unique_cmd_span = |cmd: &str| -> Option<ParaId> {
+            let mut matches = snapshot
+                .iter()
+                .filter(|s| s.text.lines().any(|l| strip_comment(l).contains(cmd)));
+            match (matches.next(), matches.next()) {
+                (Some(only), None) => Some(only.id),
+                _ => None,
+            }
+        };
+        let toc_span = unique_cmd_span("\\tableofcontents");
+        let lof_span = unique_cmd_span("\\listoffigures");
+        let lot_span = unique_cmd_span("\\listoftables");
+        let mut listing_by_path: HashMap<String, Option<ParaId>> = HashMap::new();
+        for s in snapshot {
+            for path in external_listing_paths(&s.text) {
+                let key = project_file(&path);
+                listing_by_path
+                    .entry(key)
+                    .and_modify(|e| {
+                        if *e != Some(s.id) {
+                            *e = None;
+                        }
+                    })
+                    .or_insert(Some(s.id));
+            }
+        }
         let mut per_span_count: HashMap<ParaId, usize> = HashMap::new();
-        let mut last_source_span: Option<ParaId> = None;
         for u in &cap.json.units {
             let file = project_file(u.file.as_deref().unwrap_or("./main.tex"));
             let mut span = source_span(u, &file, snapshot);
-            if span.is_some() && known_files.contains(file.as_str()) {
-                last_source_span = span;
-            } else if span.is_none() && !known_files.contains(file.as_str()) {
+            if span.is_none() && !known_files.contains(file.as_str()) {
                 // Units shipped while reading an auxiliary TOC/LOF/LOT file or an external listing
-                // file (\lstinputlisting, \inputminted) belong to the command span that opened it.
-                let aux_cmd = if file.ends_with(".toc") {
-                    Some("\\tableofcontents")
+                // file (\lstinputlisting, \inputminted, \VerbatimInput) belong to the command span
+                // that opened it. Lookups are O(1) and never steal `.bbl`/`.ind`/`.gls` units.
+                if file.ends_with(".toc") {
+                    span = toc_span;
                 } else if file.ends_with(".lof") {
-                    Some("\\listoffigures")
+                    span = lof_span;
                 } else if file.ends_with(".lot") {
-                    Some("\\listoftables")
-                } else {
-                    None
-                };
-                if let Some(cmd) = aux_cmd {
-                    let mut matches = snapshot
-                        .iter()
-                        .filter(|s| s.text.lines().any(|l| strip_comment(l).contains(cmd)));
-                    if let (Some(only), None) = (matches.next(), matches.next()) {
-                        span = Some(only.id);
-                    }
-                } else {
-                    let cand = u
-                        .end_file
-                        .as_deref()
-                        .zip(u.end_line)
-                        .and_then(|(ef, el)| {
-                            let ef = project_file(ef);
-                            let mut probe = u.clone();
-                            probe.begin_line = el;
-                            probe.end_line = Some(el);
-                            source_span(&probe, &ef, snapshot)
-                        })
-                        .or(last_source_span);
-                    if let Some(id) = cand.filter(|id| {
-                        span_by_id.get(id).is_some_and(|s| {
-                            s.text.lines().any(|l| {
-                                let l = strip_comment(l);
-                                l.contains("\\lstinputlisting")
-                                    || l.contains("\\inputminted")
-                                    || l.contains("\\VerbatimInput")
-                            })
-                        })
-                    }) {
-                        span = Some(id);
-                    }
+                    span = lot_span;
+                } else if let Some(&Some(id)) = listing_by_path.get(&file) {
+                    span = Some(id);
                 }
             }
             if let Some(id) = span {
@@ -361,26 +520,51 @@ impl LayoutStore {
                 continue;
             }
             let next_id = next_span.id;
-            let par_idxs: Vec<usize> = self
+            let cand_idxs: Vec<usize> = self
                 .units
                 .iter()
                 .enumerate()
                 .filter(|(_, u)| {
                     u.span == Some(next_id)
-                        && u.captured.kind == "par"
-                        && u.captured.nest == 1
                         && u.captured.rows > 0
+                        && ((u.captured.kind == "par" && u.captured.nest == 1)
+                            || (u.captured.kind == "env" && u.captured.nest == 0))
                 })
                 .map(|(i, _)| i)
                 .collect();
-            if par_idxs.len() < para_count {
+            let claimed: Vec<usize> = if !self.pages.is_empty() {
+                let abs_norm = normalize_deferred_body_text(inner);
+                let mut run: Vec<usize> = Vec::new();
+                for &idx in &cand_idxs {
+                    let u_norm = rendered_unit_text(&self.pages, self.units[idx].uid);
+                    if unit_matches_body(&u_norm, &abs_norm) {
+                        run.push(idx);
+                    } else if !run.is_empty() {
+                        break;
+                    }
+                }
+                run
+            } else {
+                // Synthetic unit tests without decoded pages fall back to paragraph count.
+                let par_only: Vec<usize> = cand_idxs
+                    .into_iter()
+                    .filter(|&i| self.units[i].captured.kind == "par")
+                    .collect();
+                if par_only.len() < para_count {
+                    continue;
+                }
+                par_only[..para_count].to_vec()
+            };
+            // The leading claimed unit must be a `par` unit so the fast server has a valid
+            // paragraph context to replay the unwrapped abstract body.
+            if claimed.is_empty() || self.units[claimed[0]].captured.kind != "par" {
                 continue;
             }
             self.units[env_u_idx].span = None;
             if let Some(c) = per_span_count.get_mut(&env_id) {
                 *c = c.saturating_sub(1);
             }
-            for &j in &par_idxs[..para_count] {
+            for &j in &claimed {
                 self.units[j].span = Some(env_id);
                 self.units[j].deferred_body = true;
                 *per_span_count.entry(env_id).or_default() += 1;
@@ -435,7 +619,11 @@ impl LayoutStore {
                         || (bg_only.contains(id) && self.units[i].captured.kind == "heading"))
             };
             let mut each = idxs.iter();
-            if idxs.len() < 2 || !each.all(|&i| lead(i) || joinable(&self.units[i].captured)) {
+            if idxs.len() < 2
+                || !each.all(|&i| {
+                    lead(i) || joinable(&self.units[i].captured) || self.units[i].deferred_body
+                })
+            {
                 continue;
             }
             let (first, rest) = idxs.split_first().unwrap();

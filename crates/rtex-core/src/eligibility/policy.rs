@@ -62,7 +62,7 @@ impl Policy {
         unit_envs: &[String],
     ) -> Policy {
         let text = strip_comments(preamble);
-        let styles = local_style_sources(&text, search_dirs);
+        let (styles, custom_styles) = local_style_sources(&text, search_dirs);
         let combined = if styles.is_empty() {
             text.clone()
         } else {
@@ -155,7 +155,7 @@ impl Policy {
             standalone_class: document_class(&text) == Some("standalone"),
             own_headings: ["subsection", "subsubsection"]
                 .into_iter()
-                .filter(|h| redefines(&combined, h))
+                .filter(|h| redefines(&text, h) || redefines(&custom_styles, h))
                 .collect(),
         };
         trust_user_macros(&mut policy, &text);
@@ -309,13 +309,17 @@ fn trust_user_environments(policy: &mut Policy, text: &str) {
 
 /// Comment-stripped contents of any project-local `.cls` and `.sty` files referenced (directly or
 /// transitively) by `preamble` inside `search_dirs`.
-fn local_style_sources(preamble: &str, search_dirs: &[&std::path::Path]) -> String {
+/// Returns `(all_styles, custom_styles)` where `custom_styles` omits built-in run-in classes
+/// (`IEEEtran.cls`, `amsart.cls`, `amsproc.cls`, `amsbook.cls`) so their own heading definitions
+/// do not cancel `segment_rules()`'s run-in rules when a project keeps a local copy of the class.
+fn local_style_sources(preamble: &str, search_dirs: &[&std::path::Path]) -> (String, String) {
     if search_dirs.is_empty() {
-        return String::new();
+        return (String::new(), String::new());
     }
     let mut visited = std::collections::BTreeSet::new();
     let mut queue = std::collections::VecDeque::from([preamble.to_string()]);
-    let mut out = String::new();
+    let mut all = String::new();
+    let mut custom = String::new();
     while let Some(cur) = queue.pop_front() {
         if visited.len() >= 16 {
             break;
@@ -339,14 +343,20 @@ fn local_style_sources(preamble: &str, search_dirs: &[&std::path::Path]) -> Stri
                 }
                 if let Ok(raw) = std::fs::read_to_string(&path) {
                     let clean = strip_comments(&raw);
-                    out.push_str(&clean);
-                    out.push('\n');
+                    all.push_str(&clean);
+                    all.push('\n');
+                    let is_builtin_runin_cls = ext == "cls"
+                        && matches!(name.as_str(), "IEEEtran" | "amsart" | "amsproc" | "amsbook");
+                    if !is_builtin_runin_cls {
+                        custom.push_str(&clean);
+                        custom.push('\n');
+                    }
                     queue.push_back(clean);
                 }
             }
         }
     }
-    out
+    (all, custom)
 }
 
 /// Class (`cls`) and package (`sty`) names requested by `text`.
