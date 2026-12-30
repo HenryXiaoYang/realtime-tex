@@ -5,7 +5,7 @@ use super::events::*;
 use super::state::*;
 use crate::document::{FileBuf, ParaId, Revision};
 use crate::eligibility::{
-    check_engine_unit, classify_source, classify_source_with, runs_into_title, Policy, UnitShape,
+    check_engine_unit, classify_source, classify_source_with, runs_into_title, Policy,
 };
 use crate::layout::{LayoutStore, SnapshotSpan};
 use std::collections::BTreeMap;
@@ -426,17 +426,7 @@ fn placements_and_eligibility(
             .find(|sp| sp.id == *id)
             .map(|sp| !sp.background_only)
             .unwrap_or(false)
-            && span_text
-                .map(|text| {
-                    let (shape, _) = classify_source(text, policy);
-                    match (&shape, c.kind.as_str()) {
-                        (UnitShape::Par, "par") => true,
-                        (UnitShape::Env(n), "env") => Some(n.as_str()) == c.name.as_deref(),
-                        (UnitShape::Heading(n), "heading") => Some(n.as_str()) == c.name.as_deref(),
-                        _ => false,
-                    }
-                })
-                .unwrap_or(false);
+            && span_text.is_some_and(|text| eu.has_shape(&classify_source(text, policy).0));
         if source_ok
             && !layout.splits_paragraph(*id)
             && check_engine_unit(
@@ -455,7 +445,7 @@ fn placements_and_eligibility(
             let strict_ok = span_text
                 .map(|text| classify_source_with(text, policy, false).1.is_empty())
                 .unwrap_or(false);
-            if strict_ok {
+            if strict_ok && !eu.printed_elsewhere {
                 eligible_strict.push(*id);
             }
         }

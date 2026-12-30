@@ -15,6 +15,7 @@ mod scan_envs;
 mod scan_macros;
 mod setup;
 mod shape;
+mod styles;
 #[cfg(test)]
 mod tests;
 mod vocab_envs;
@@ -25,6 +26,7 @@ mod vocab_text;
 pub use crate::document::BLOCK_ENVS;
 pub use engine::{check_engine, check_engine_unit, everypar_allowed};
 pub use lex::strip_comments;
+pub(crate) use lex::{group_end, skip_env_body};
 pub use policy::Policy;
 pub use reason::{is_vocabulary_reason, Reason, UnitShape};
 pub use setup::{definitions_changed, setup_prefix, setup_statements, SETUP_MACROS};

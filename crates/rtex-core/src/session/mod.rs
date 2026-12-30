@@ -57,25 +57,13 @@ pub struct Session {
     threads: Mutex<Vec<std::thread::JoinHandle<()>>>,
 }
 
-/// Build the eligibility policy from `preamble`, also scanning local `.cls`/`.sty` files in the
-/// main file's directory and project root.
-pub(super) fn build_policy(
-    preamble: &str,
-    cfg: &SessionConfig,
-    tl: &crate::texlive::TexLive,
-) -> Policy {
-    let main_dir = tl
-        .main_dir
-        .as_deref()
-        .filter(|d| !d.is_empty())
-        .map(|d| cfg.project_root.join(d));
-    let mut search_dirs: Vec<&std::path::Path> = Vec::new();
-    if let Some(dir) = main_dir.as_deref() {
-        search_dirs.push(dir);
-    }
-    search_dirs.push(&cfg.project_root);
+/// The policy of a document with this preamble, and with the classes and packages kept in the
+/// main file's folder or the project's.
+fn policy_of(preamble: &str, cfg: &SessionConfig) -> Policy {
+    let main_dir = crate::paths::folder(&cfg.main_file).unwrap_or_default();
+    let folders = [cfg.project_root.join(main_dir), cfg.project_root.clone()];
     let mut policy =
-        Policy::from_preamble_in(preamble, &search_dirs, &cfg.trusted_macros, &cfg.unit_envs);
+        Policy::from_preamble_in(preamble, &folders, &cfg.trusted_macros, &cfg.unit_envs);
     policy.permissive = cfg.eligibility == EligibilityMode::Probe;
     policy.math_owner_attribute = cfg.math_owner_attribute;
     policy
@@ -123,7 +111,7 @@ impl Session {
         let mut files = BTreeMap::new();
         let preamble = effective_preamble(&texts, &cfg.main_file);
         let preamble_inputs = preamble_input_set(&texts, &cfg.main_file);
-        let policy = build_policy(&preamble, &cfg, &tl);
+        let policy = policy_of(&preamble, &cfg);
         let rules = policy.segment_rules();
         // the main file first so its span ids come first
         files.insert(

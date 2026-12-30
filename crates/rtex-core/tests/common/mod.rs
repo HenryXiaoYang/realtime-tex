@@ -49,7 +49,7 @@ pub fn units(name: &str, files: &[(&str, &str)], needs: &[&str]) -> Option<Vec<U
     }
     let main = std::fs::read_to_string(project.join("main.tex")).unwrap();
     let preamble = rtex_core::split_preamble(&main).unwrap().0.to_string();
-    let policy = Policy::from_preamble_in(&preamble, &[project.as_path()], &[], &[]);
+    let policy = Policy::from_preamble_in(&preamble, std::slice::from_ref(&project), &[], &[]);
     let envs = policy.unit_envs_env();
     let out = root.join("cap");
     let cap = run_capture_with(&tl, &project, "main.tex", &out, true, &envs, None).unwrap();

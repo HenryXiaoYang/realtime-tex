@@ -43,6 +43,8 @@
 
 ### Fixed
 
+- The cursor finds a table of contents, a list of figures or tables, and a listing read from a file
+  (`\lstinputlisting`, `\inputminted`, `\VerbatimInput`) in the pages: they had no place there (#87).
 - A LaTeX run that loops (`\def\x{\x}\x`) held up every later edit for five minutes. Once its text
   has been edited, a run that takes far longer than the last one is stopped and the new text is
   compiled. Closing a session, or ending `rtex serve`, stops the run too; it stayed behind at full
@@ -53,6 +55,10 @@
 - Documents in which a character is active from `\begin{document}` on (`"` with babel's `german`)
   or in the preamble (`\useshorthands*`, `\lstMakeShortInline`) never updated live, because the live engine did not start.
 - Edits that needlessly waited for the full compile are live:
+  - theorems, lists and environments that a class or package in the project defines, and the contents
+    of `appendices` (#87);
+  - an abstract that the class stores and `\maketitle` prints (`mcmthesis`), with the body it has
+    in the source (#87);
   - text after an environment that an argument only stores
     (`\addtocontents{toc}{\protect\begin{..}}`), which was read as open up to its `\end`;
   - text below a `\begin{..}` being typed: until its `\end` is there, the environment ends at a

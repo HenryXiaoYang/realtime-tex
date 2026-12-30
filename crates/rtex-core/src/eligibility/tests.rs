@@ -652,12 +652,8 @@ fn local_class_and_style_files_contribute_theorems_and_packages() {
         "\\RequirePackage{booktabs}\n\\newlist{checklist}{itemize}{1}\n",
     )
     .unwrap();
-    let p = Policy::from_preamble_in(
-        "\\documentclass{customthesis}\n",
-        &[dir.as_path()],
-        &[],
-        &[],
-    );
+    let preamble = "\\documentclass{customthesis}\n";
+    let p = Policy::from_preamble_in(preamble, std::slice::from_ref(&dir), &[], &[]);
     let _ = std::fs::remove_dir_all(&dir);
     assert!(p.theorem_envs.contains("Theorem"));
     assert!(p.theorem_envs.contains("Lemma"));

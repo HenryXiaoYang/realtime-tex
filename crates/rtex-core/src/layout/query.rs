@@ -309,7 +309,7 @@ mod placement_tests {
             members: vec![],
             span: Some(ParaId(7)),
             uids: vec![1],
-            deferred_body: false,
+            printed_elsewhere: false,
         });
         s.by_span.insert(ParaId(7), 0);
         // the fast box: four rows 12 apart, the first indented by 10
