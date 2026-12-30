@@ -114,6 +114,10 @@ pub const BLOCK_ENVS: &[&str] = &[
     "pgfpicture",
 ];
 
+/// Document-structure wrapper environments whose body contains top-level headings and paragraphs
+/// (captured individually at outer depth rather than as one opaque environment unit).
+pub const CONTAINER_ENVS: &[&str] = &["appendices", "subappendices"];
+
 const HEADING_CMDS: &[&str] = &[
     "\\chapter",
     "\\section",

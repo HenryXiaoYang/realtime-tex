@@ -295,10 +295,15 @@ impl EngineLoop {
         let s = self.s.clone();
         let (text, lv) = {
             let layout = s.layout.lock();
-            (
-                layout.snapshot_text(req.par_id).map(|t| t.to_string()),
-                layout.layout_version,
-            )
+            let deferred = layout.unit(req.par_id).is_some_and(|eu| eu.deferred_body);
+            let text = layout.snapshot_text(req.par_id).map(|t| {
+                if deferred {
+                    crate::layout::unwrap_outer_env(t).unwrap_or(t).to_string()
+                } else {
+                    t.to_string()
+                }
+            });
+            (text, layout.layout_version)
         };
         // bound first: a guard in a `match` scrutinee would live through the arms, and the
         // arm that stores the verdict takes the same lock again (a self-deadlock)

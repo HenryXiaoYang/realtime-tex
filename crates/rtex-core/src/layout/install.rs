@@ -79,6 +79,234 @@ fn goes_on_in(file: &str, to: &SnapshotSpan) -> bool {
     })
 }
 
+/// Extract external file paths referenced by `\lstinputlisting`, `\inputminted`, or
+/// `\VerbatimInput` commands in `text`.
+fn external_listing_paths(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for raw in text.lines() {
+        let line = strip_comment(raw);
+        for (cmd, skip_braced) in [
+            ("\\lstinputlisting", 0usize),
+            ("\\VerbatimInput", 0usize),
+            ("\\inputminted", 1usize),
+        ] {
+            let mut idx = 0;
+            while let Some(p) = line[idx..].find(cmd) {
+                let s = idx + p + cmd.len();
+                if line[s..].starts_with(|c: char| c.is_ascii_alphabetic()) {
+                    idx = s;
+                    continue;
+                }
+                let mut rest = line[s..].trim_start();
+                if let Some(after) = rest.strip_prefix('*') {
+                    rest = after.trim_start();
+                }
+                if let Some(after) = rest.strip_prefix('[') {
+                    // Skip balanced `[...]` options.
+                    let mut depth = 1usize;
+                    let mut end = None;
+                    for (bi, ch) in after.char_indices() {
+                        match ch {
+                            '[' => depth += 1,
+                            ']' => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    end = Some(bi);
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    if let Some(e) = end {
+                        rest = after[e + 1..].trim_start();
+                    }
+                }
+                for _ in 0..skip_braced {
+                    if let Some(after) = rest.strip_prefix('{') {
+                        if let Some(e) = after.find('}') {
+                            rest = after[e + 1..].trim_start();
+                        }
+                    }
+                }
+                if let Some(after) = rest.strip_prefix('{') {
+                    if let Some(e) = after.find('}') {
+                        let path = after[..e].trim();
+                        if !path.is_empty() {
+                            out.push(path.to_string());
+                        }
+                    }
+                }
+                idx = s;
+            }
+        }
+    }
+    out
+}
+
+/// Normalize LaTeX body text (stripping nested `keywords` blocks, comments, and command names)
+/// into a lowercase alphanumeric string for matching against rendered display-list glyphs.
+fn normalize_deferred_body_text(inner: &str) -> String {
+    let mut body = String::new();
+    let mut in_meta = false;
+    for raw in inner.lines() {
+        let line = strip_comment(raw).trim();
+        if line.starts_with("\\begin{keywords}") || line.starts_with("\\begin{IEEEkeywords}") {
+            in_meta = !line.contains("\\end{keywords}") && !line.contains("\\end{IEEEkeywords}");
+            continue;
+        }
+        if in_meta {
+            if line.contains("\\end{keywords}") || line.contains("\\end{IEEEkeywords}") {
+                in_meta = false;
+            }
+            continue;
+        }
+        if line.starts_with("\\keywords{") {
+            continue;
+        }
+        body.push_str(line);
+        body.push(' ');
+    }
+    let mut out = String::new();
+    let bytes = body.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            i += 1;
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
+                i += 1;
+            }
+            let cmd = &body[start..i];
+            if cmd == "begin" || cmd == "end" || cmd == "label" || cmd == "ref" || cmd == "eqref" {
+                // Skip `{arg}` of structural commands so env names don't pollute body text.
+                let rest = body[i..].trim_start();
+                if let Some(after) = rest.strip_prefix('{') {
+                    if let Some(e) = after.find('}') {
+                        i = body.len() - after.len() + e + 1;
+                    }
+                }
+            }
+            continue;
+        }
+        let ch = body[i..].chars().next().unwrap();
+        if ch.is_alphanumeric() {
+            for lc in ch.to_lowercase() {
+                out.push(lc);
+            }
+        }
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// Extract lowercase alphanumeric rendered text for `uid` across `pages`.
+fn rendered_unit_text(pages: &BTreeMap<i64, Arc<DisplayList>>, uid: i64) -> String {
+    let mut out = String::new();
+    for dl in pages.values() {
+        for line in &dl.lines {
+            if line.unit != uid {
+                continue;
+            }
+            for item in &line.items {
+                if let rtex_dl::Item::Glyph { char: cp, .. } = item {
+                    if let Some(ch) = char::from_u32(*cp as u32) {
+                        if ch.is_alphanumeric() {
+                            for lc in ch.to_lowercase() {
+                                out.push(lc);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Where a rendered unit continues the abstract's text: `cursor` is how much of `abs_norm` the
+/// units claimed so far used up. The unit must begin at the cursor (the very start for the first
+/// unit, within a small gap of macro output for the next ones) and end inside the abstract, so a
+/// title before the abstract or a keywords line that repeats its words is never taken for it.
+/// Returns the new cursor.
+fn continue_body(unit_norm: &str, abs_norm: &str, cursor: usize, first: bool) -> Option<usize> {
+    const GAP_FIRST: usize = 2;
+    const GAP_NEXT: usize = 48;
+    let rest = abs_norm.get(cursor..)?;
+    let head_of = |n: usize| -> &str {
+        let end = unit_norm
+            .char_indices()
+            .nth(n)
+            .map_or(unit_norm.len(), |(i, _)| i);
+        &unit_norm[..end]
+    };
+    let gap = if first { GAP_FIRST } else { GAP_NEXT };
+    // a paragraph made mostly of macros renders text the source lacks (`\today`): the long head
+    // may fail where its first words still match
+    let (head, off) = [12, 6]
+        .into_iter()
+        .map(head_of)
+        .filter(|h| !h.is_empty())
+        .find_map(|h| rest.find(h).filter(|&o| o <= gap).map(|o| (h, o)))?;
+    let from = off + head.len();
+    let tail_start = unit_norm
+        .char_indices()
+        .rev()
+        .nth(11)
+        .map_or(0, |(i, _)| i)
+        .max(head.len());
+    let tail = &unit_norm[tail_start..];
+    let end = match (tail.is_empty(), rest.get(from..).and_then(|r| r.find(tail))) {
+        (false, Some(t)) if t <= unit_norm.len() * 2 + GAP_NEXT => from + t + tail.len(),
+        _ => from,
+    };
+    Some(cursor + end)
+}
+
+/// Count top-level body paragraphs inside a deferred environment's inner text (blank-line
+/// separated chunks, skipping nested deferred metadata blocks such as `\begin{keywords}`).
+fn count_deferred_body_paragraphs(inner: &str) -> usize {
+    let mut count = 0usize;
+    let mut in_chunk = false;
+    let mut chunk_is_deferred_meta = false;
+    let mut in_nested_meta = false;
+    for raw in inner.lines() {
+        let line = strip_comment(raw).trim();
+        if line.is_empty() {
+            if in_chunk && !chunk_is_deferred_meta {
+                count += 1;
+            }
+            in_chunk = false;
+            chunk_is_deferred_meta = false;
+            continue;
+        }
+        if line.starts_with("\\begin{keywords}") || line.starts_with("\\begin{IEEEkeywords}") {
+            if in_chunk && !chunk_is_deferred_meta {
+                count += 1;
+            }
+            in_chunk = true;
+            chunk_is_deferred_meta = true;
+            in_nested_meta =
+                !line.contains("\\end{keywords}") && !line.contains("\\end{IEEEkeywords}");
+            continue;
+        }
+        if in_nested_meta {
+            if line.contains("\\end{keywords}") || line.contains("\\end{IEEEkeywords}") {
+                in_nested_meta = false;
+            }
+            continue;
+        }
+        if !in_chunk {
+            in_chunk = true;
+            chunk_is_deferred_meta = line.starts_with("\\keywords{");
+        }
+    }
+    if in_chunk && !chunk_is_deferred_meta {
+        count += 1;
+    }
+    count
+}
+
 impl LayoutStore {
     /// An empty store that goes on from this one: `install` reads the next pass into it (pages
     /// that did not change keep their lists) while this one stays in use.
@@ -104,11 +332,12 @@ impl LayoutStore {
         self.snapshot_revision = snapshot_revision;
         self.units.clear();
         self.by_span.clear();
-        let per_span_count = self.units_from_capture(cap, &snapshot);
-        self.merge_composite_units(per_span_count);
+        let changed = self.install_pages(cap)?;
+        let mut per_span_count = self.units_from_capture(cap, &snapshot);
+        self.claim_deferred_envs(&mut per_span_count, &snapshot);
+        self.merge_composite_units(per_span_count, &snapshot);
         self.group_open_around(&snapshot);
         self.split_spans = self.find_split_spans(&snapshot);
-        let changed = self.install_pages(cap)?;
         self.snapshot_index = snapshot
             .iter()
             .enumerate()
@@ -155,10 +384,51 @@ impl LayoutStore {
     ) -> HashMap<ParaId, usize> {
         let paras: HashMap<i64, &CapturedParagraph> =
             cap.json.paragraphs.iter().map(|p| (p.seq, p)).collect();
+        let known_files: HashSet<&str> = snapshot.iter().map(|s| s.file.as_str()).collect();
+        let unique_cmd_span = |cmd: &str| -> Option<ParaId> {
+            let mut matches = snapshot
+                .iter()
+                .filter(|s| s.text.lines().any(|l| strip_comment(l).contains(cmd)));
+            match (matches.next(), matches.next()) {
+                (Some(only), None) => Some(only.id),
+                _ => None,
+            }
+        };
+        let toc_span = unique_cmd_span("\\tableofcontents");
+        let lof_span = unique_cmd_span("\\listoffigures");
+        let lot_span = unique_cmd_span("\\listoftables");
+        let mut listing_by_path: HashMap<String, Option<ParaId>> = HashMap::new();
+        for s in snapshot {
+            for path in external_listing_paths(&s.text) {
+                let key = project_file(&path);
+                listing_by_path
+                    .entry(key)
+                    .and_modify(|e| {
+                        if *e != Some(s.id) {
+                            *e = None;
+                        }
+                    })
+                    .or_insert(Some(s.id));
+            }
+        }
         let mut per_span_count: HashMap<ParaId, usize> = HashMap::new();
         for u in &cap.json.units {
             let file = project_file(u.file.as_deref().unwrap_or("./main.tex"));
-            let span = source_span(u, &file, snapshot);
+            let mut span = source_span(u, &file, snapshot);
+            if span.is_none() && !known_files.contains(file.as_str()) {
+                // Units shipped while reading an auxiliary TOC/LOF/LOT file or an external listing
+                // file (\lstinputlisting, \inputminted, \VerbatimInput) belong to the command span
+                // that opened it. Lookups are O(1) and never steal `.bbl`/`.ind`/`.gls` units.
+                if file.ends_with(".toc") {
+                    span = toc_span;
+                } else if file.ends_with(".lof") {
+                    span = lof_span;
+                } else if file.ends_with(".lot") {
+                    span = lot_span;
+                } else if let Some(&Some(id)) = listing_by_path.get(&file) {
+                    span = Some(id);
+                }
+            }
             if let Some(id) = span {
                 *per_span_count.entry(id).or_default() += 1;
             }
@@ -203,14 +473,139 @@ impl LayoutStore {
                 members,
                 span,
                 uids: vec![u.uid],
+                deferred_body: false,
             });
         }
         per_span_count
     }
 
+    /// Re-attributes paragraph units emitted by a following command (typically `\maketitle`) back
+    /// to an immediately preceding deferred-capture environment (such as `\begin{abstract}` in
+    /// `mcmthesis`, `amsart`, `revtex`, etc.) that captured 0 rows of its own.
+    fn claim_deferred_envs(
+        &mut self,
+        per_span_count: &mut HashMap<ParaId, usize>,
+        snapshot: &[SnapshotSpan],
+    ) {
+        let snap_pos: HashMap<ParaId, usize> = snapshot
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.id, i))
+            .collect();
+        // Find empty `abstract` env units followed by a `\maketitle` span that emitted nest-1
+        // body paragraphs (e.g. `mcmthesis`, `amsart`, `revtex`). Restricting to `abstract` +
+        // `\maketitle` ensures empty or comment environments never steal ordinary paragraphs.
+        let empty_envs: Vec<(usize, ParaId)> = self
+            .units
+            .iter()
+            .enumerate()
+            .filter_map(|(i, u)| {
+                let id = u.span?;
+                (u.captured.kind == "env"
+                    && u.captured.name.as_deref() == Some("abstract")
+                    && u.captured.rows == 0
+                    && u.captured.seqs.is_empty())
+                .then_some((i, id))
+            })
+            .collect();
+        for (env_u_idx, env_id) in empty_envs {
+            let Some(&s_idx) = snap_pos.get(&env_id) else {
+                continue;
+            };
+            let Some(inner) = super::unwrap_outer_env(&snapshot[s_idx].text) else {
+                continue;
+            };
+            let para_count = count_deferred_body_paragraphs(inner);
+            if para_count == 0 {
+                continue;
+            }
+            // Look at the next span in the same file and verify it invokes `\maketitle`.
+            let Some(next_span) = snapshot
+                .get(s_idx + 1..)
+                .and_then(|rest| rest.iter().find(|s| s.file == snapshot[s_idx].file))
+            else {
+                continue;
+            };
+            let invokes_maketitle = next_span
+                .text
+                .lines()
+                .any(|l| strip_comment(l).contains("\\maketitle"));
+            if !invokes_maketitle {
+                continue;
+            }
+            let next_id = next_span.id;
+            let cand_idxs: Vec<usize> = self
+                .units
+                .iter()
+                .enumerate()
+                .filter(|(_, u)| {
+                    u.span == Some(next_id)
+                        && u.captured.rows > 0
+                        && ((u.captured.kind == "par" && u.captured.nest == 1)
+                            || (u.captured.kind == "env" && u.captured.nest == 0))
+                })
+                .map(|(i, _)| i)
+                .collect();
+            let claimed: Vec<usize> = if !self.pages.is_empty() {
+                let abs_norm = normalize_deferred_body_text(inner);
+                let mut run: Vec<usize> = Vec::new();
+                let mut cursor = 0usize;
+                for &idx in &cand_idxs {
+                    // the abstract's text is used up: what follows (keywords, a list of
+                    // symbols) is not part of it, whatever words it repeats
+                    if abs_norm.len().saturating_sub(cursor) < 4 {
+                        break;
+                    }
+                    let u_norm = rendered_unit_text(&self.pages, self.units[idx].uid);
+                    match continue_body(&u_norm, &abs_norm, cursor, run.is_empty()) {
+                        Some(next) => {
+                            run.push(idx);
+                            cursor = next;
+                        }
+                        // rows before the abstract (a title, the author) are skipped
+                        None if run.is_empty() => {}
+                        None => break,
+                    }
+                }
+                run
+            } else {
+                // Synthetic unit tests without decoded pages fall back to paragraph count.
+                let par_only: Vec<usize> = cand_idxs
+                    .into_iter()
+                    .filter(|&i| self.units[i].captured.kind == "par")
+                    .collect();
+                if par_only.len() < para_count {
+                    continue;
+                }
+                par_only[..para_count].to_vec()
+            };
+            // The leading claimed unit must be a `par` unit so the fast server has a valid
+            // paragraph context to replay the unwrapped abstract body.
+            if claimed.is_empty() || self.units[claimed[0]].captured.kind != "par" {
+                continue;
+            }
+            self.units[env_u_idx].span = None;
+            if let Some(c) = per_span_count.get_mut(&env_id) {
+                *c = c.saturating_sub(1);
+            }
+            for &j in &claimed {
+                self.units[j].span = Some(env_id);
+                self.units[j].deferred_body = true;
+                *per_span_count.entry(env_id).or_default() += 1;
+                if let Some(c) = per_span_count.get_mut(&next_id) {
+                    *c = c.saturating_sub(1);
+                }
+            }
+        }
+    }
+
     /// Joins the paragraph units of one span into a composite unit, then indexes the spans that
     /// have exactly one unit.
-    fn merge_composite_units(&mut self, mut per_span_count: HashMap<ParaId, usize>) {
+    fn merge_composite_units(
+        &mut self,
+        mut per_span_count: HashMap<ParaId, usize>,
+        snapshot: &[SnapshotSpan],
+    ) {
         // Several consecutive paragraph units in one span (an explicit \par, a title line followed
         // by a text line) form one composite unit: the fast path typesets the span as one box, and
         // its rows are the members' rows in order. The first member provides the context.
@@ -224,6 +619,11 @@ impl LayoutStore {
                         Some("tikzpicture" | "circuitikz" | "pgfpicture")
                     ))
         };
+        let bg_only: HashSet<ParaId> = snapshot
+            .iter()
+            .filter(|s| s.background_only)
+            .map(|s| s.id)
+            .collect();
         let mut idx_by_span: HashMap<ParaId, Vec<usize>> = HashMap::new();
         for (i, eu) in self.units.iter().enumerate() {
             if let Some(id) = eu.span {
@@ -235,10 +635,19 @@ impl LayoutStore {
             let mut idxs = idxs.clone();
             idxs.sort();
             // a run-in heading's unit ends with the list its text runs into; text that follows
-            // the list on the same line is in the heading's span
-            let runin = |i: usize| i == idxs[0] && self.units[i].captured.runin;
+            // the list on the same line is in the heading's span. A background-only TOC/LOF/LOT
+            // span may also open with its unnumbered section heading followed by the entry lines.
+            let lead = |i: usize| {
+                i == idxs[0]
+                    && (self.units[i].captured.runin
+                        || (bg_only.contains(id) && self.units[i].captured.kind == "heading"))
+            };
             let mut each = idxs.iter();
-            if idxs.len() < 2 || !each.all(|&i| runin(i) || joinable(&self.units[i].captured)) {
+            if idxs.len() < 2
+                || !each.all(|&i| {
+                    lead(i) || joinable(&self.units[i].captured) || self.units[i].deferred_body
+                })
+            {
                 continue;
             }
             let (first, rest) = idxs.split_first().unwrap();
@@ -321,7 +730,9 @@ impl LayoutStore {
                 continue;
             };
             let u = &mut self.units[i];
-            if u.captured.end_file.is_none() && u.captured.end_line <= Some(span.last_line) {
+            if u.deferred_body
+                || (u.captured.end_file.is_none() && u.captured.end_line <= Some(span.last_line))
+            {
                 continue;
             }
             let Some(g) = u.captured.group.take() else {
@@ -342,9 +753,13 @@ impl LayoutStore {
     fn find_split_spans(&self, snapshot: &[SnapshotSpan]) -> HashSet<ParaId> {
         let mut split = HashSet::new();
         for (i, from) in snapshot.iter().enumerate() {
-            let Some(unit) = self.unit(from.id).map(|u| &u.captured) else {
+            let Some(eu) = self.unit(from.id) else {
                 continue;
             };
+            if eu.deferred_body {
+                continue;
+            }
+            let unit = &eu.captured;
             let Some(end) = unit.end_line else {
                 continue;
             };
@@ -587,6 +1002,42 @@ mod install_tests {
     }
 
     #[test]
+    fn abstract_text_is_matched_in_order_and_stops_when_used_up() {
+        let abs = "citytraffickeepsgrowingweuseageneticalgorithmandcheckitwithasensitivityanalysis";
+        let p1 = "citytrafficKeepsgrowing".to_lowercase();
+        let p2 = "weuseageneticalgorithmandcheckitwithasensitivityanalysis";
+        let c1 = continue_body(&p1, abs, 0, true).unwrap();
+        let c2 = continue_body(p2, abs, c1, false).unwrap();
+        assert_eq!(c2, abs.len());
+        // the keywords repeat words of the abstract, but its text is used up by then
+        assert_eq!(
+            continue_body(
+                "keywordsgeneticalgorithmsensitivityanalysis",
+                abs,
+                c1,
+                false
+            ),
+            None
+        );
+        // a title that the abstract repeats is not at its start
+        let abs = "westudytrafficflowoptimizationinlargecities";
+        assert_eq!(continue_body("trafficflowoptimization", abs, 0, true), None);
+        assert!(
+            continue_body("westudytrafficflowoptimizationinlargecities", abs, 0, true).is_some()
+        );
+        // macro output the source lacks (`\today`) leaves a gap, not an end
+        let abs = "model1usesagraphfirstparagraphendsherethenthesecondparagraph";
+        let c = continue_body("model1december302026usesagraph", abs, 0, true).unwrap();
+        assert!(continue_body(
+            "firstparagraphendsherethenthesecondparagraph",
+            abs,
+            c,
+            false
+        )
+        .is_some());
+    }
+
+    #[test]
     fn unchanged_pages_keep_their_list() {
         let dir = std::env::temp_dir().join(format!("rtex-install-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -638,5 +1089,148 @@ mod install_tests {
         numbered(5, r#"{"literal":1}"#);
         assert_eq!(s.install(&cap(1), vec![], 7).unwrap(), vec![1]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deferred_abstract_before_maketitle_claims_its_paragraphs() {
+        let pl = |row: i64| crate::capture::Placement {
+            page: 1,
+            row,
+            ..Default::default()
+        };
+        let units = vec![
+            CapturedUnit {
+                uid: 1,
+                kind: "env".into(),
+                name: Some("abstract".into()),
+                file: Some("./main.tex".into()),
+                begin_line: 4,
+                end_line: Some(8),
+                rows: 0,
+                ..Default::default()
+            },
+            CapturedUnit {
+                uid: 2,
+                kind: "env".into(),
+                name: Some("center".into()),
+                file: Some("./main.tex".into()),
+                begin_line: 9,
+                end_line: Some(9),
+                rows: 1,
+                placements: vec![pl(1)],
+                ..Default::default()
+            },
+            CapturedUnit {
+                uid: 3,
+                kind: "par".into(),
+                file: Some("./main.tex".into()),
+                begin_line: 9,
+                end_line: Some(9),
+                nest: 1,
+                rows: 2,
+                seqs: vec![10],
+                placements: vec![pl(1), pl(2)],
+                ..Default::default()
+            },
+            CapturedUnit {
+                uid: 4,
+                kind: "par".into(),
+                file: Some("./main.tex".into()),
+                begin_line: 9,
+                end_line: Some(9),
+                nest: 1,
+                rows: 1,
+                seqs: vec![11],
+                placements: vec![pl(1)],
+                ..Default::default()
+            },
+            // An empty comment env followed by an ordinary paragraph must NOT steal its unit.
+            CapturedUnit {
+                uid: 5,
+                kind: "env".into(),
+                name: Some("comment".into()),
+                file: Some("./main.tex".into()),
+                begin_line: 11,
+                end_line: Some(13),
+                rows: 0,
+                ..Default::default()
+            },
+            CapturedUnit {
+                uid: 6,
+                kind: "par".into(),
+                file: Some("./main.tex".into()),
+                begin_line: 15,
+                end_line: Some(15),
+                nest: 1,
+                rows: 1,
+                seqs: vec![12],
+                placements: vec![pl(1)],
+                ..Default::default()
+            },
+        ];
+        let cap = CaptureResult {
+            out_dir: std::env::temp_dir(),
+            jobname: "rtex-install-deferred-abs".into(),
+            json: crate::capture::CaptureJson {
+                units,
+                ..Default::default()
+            },
+            pdf: "main.pdf".into(),
+            log: "main.log".into(),
+            wall: std::time::Duration::ZERO,
+            exit_ok: true,
+        };
+        let spans = vec![
+            SnapshotSpan {
+                id: ParaId(1),
+                file: "main.tex".into(),
+                first_line: 4,
+                last_line: 8,
+                last_revision: 1,
+                background_only: false,
+                shape: Some(UnitShape::Env("abstract".into())),
+                text: "\\begin{abstract}\nFirst para.\n\nSecond para.\n\\end{abstract}".into(),
+            },
+            SnapshotSpan {
+                id: ParaId(2),
+                file: "main.tex".into(),
+                first_line: 9,
+                last_line: 9,
+                last_revision: 1,
+                background_only: true,
+                shape: Some(UnitShape::Par),
+                text: "\\maketitle".into(),
+            },
+            SnapshotSpan {
+                id: ParaId(3),
+                file: "main.tex".into(),
+                first_line: 11,
+                last_line: 13,
+                last_revision: 1,
+                background_only: true,
+                shape: Some(UnitShape::Env("comment".into())),
+                text: "\\begin{comment}\nHidden.\n\\end{comment}".into(),
+            },
+            SnapshotSpan {
+                id: ParaId(4),
+                file: "main.tex".into(),
+                first_line: 15,
+                last_line: 15,
+                last_revision: 1,
+                background_only: false,
+                shape: Some(UnitShape::Par),
+                text: "Ordinary paragraph.".into(),
+            },
+        ];
+        let mut s = LayoutStore::default();
+        s.install(&cap, spans, 1).unwrap();
+        let abs = s.unit(ParaId(1)).expect("abstract claimed its paragraphs");
+        assert!(abs.deferred_body);
+        assert_eq!(abs.uids, vec![3, 4]);
+        assert_eq!(abs.rows(), 3);
+        assert!(!s.splits_paragraph(ParaId(1)));
+        // Ordinary paragraph kept its own unit; comment env did not steal it.
+        assert_eq!(s.unit(ParaId(4)).unwrap().uid, 6);
+        assert!(!s.unit(ParaId(3)).is_some_and(|u| u.deferred_body));
     }
 }

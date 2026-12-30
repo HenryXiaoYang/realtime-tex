@@ -62,9 +62,11 @@ impl Session {
             });
         let cache_vouched = pictures_only && pics_n > 0 && pics_cached == pics_n;
         let mut pics_required = false;
+        let mut deferred_body = false;
         match layout.unit(span.id) {
             Some(eu) => {
-                if needs_probe {
+                deferred_body = eu.deferred_body;
+                if needs_probe || deferred_body {
                     let verdict = self
                         .shared
                         .live
@@ -76,7 +78,7 @@ impl Session {
                         Some(ProbeVerdict::Mismatch(why)) | Some(ProbeVerdict::Leak(why)) => {
                             reasons.push(format!("unverified: {why}"))
                         }
-                        None if cache_vouched => pics_required = true,
+                        None if cache_vouched && !deferred_body => pics_required = true,
                         None => {
                             if layout.snapshot_text(span.id).is_some() {
                                 probe = true;
@@ -146,16 +148,21 @@ impl Session {
         if let Some(d) = derived_from {
             self.shared.live.lock().unit(span.id).derived = Some(d);
         }
+        let raw_source =
+            crate::document::fast_source(fb, span, self.shared.inputted.lock().contains(rel_path));
+        let source = if deferred_body {
+            crate::layout::unwrap_outer_env(&raw_source)
+                .map(str::to_string)
+                .unwrap_or(raw_source)
+        } else {
+            raw_source
+        };
         let req = FastRequest {
             warmup: false,
             par_id: span.id,
             edit_id,
             span_hash: span.hash,
-            source: crate::document::fast_source(
-                fb,
-                span,
-                self.shared.inputted.lock().contains(rel_path),
-            ),
+            source,
             pics,
             pics_n,
             seq,
@@ -473,6 +480,7 @@ fn unit_refusals(
     let shape_ok = match (&shape, c.kind.as_str()) {
         (UnitShape::Par, "par") => true,
         (UnitShape::Env(n), "env") => Some(n.as_str()) == c.name.as_deref(),
+        (UnitShape::Env(_), "par") if eu.deferred_body => true,
         (UnitShape::Heading(n), "heading") => Some(n.as_str()) == c.name.as_deref(),
         _ => false,
     };

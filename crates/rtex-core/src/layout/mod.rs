@@ -65,6 +65,10 @@ pub struct EngineUnit {
     /// Capture unit ids this unit is made of: one, or several consecutive paragraph units that
     /// share a source span (`{\Large Title\par}` followed by a line of text), typeset as one box.
     pub uids: Vec<i64>,
+    /// True when this unit's captured `par` rows came from a deferred-capture environment (such as
+    /// `\begin{abstract}` saved by `environ`/`\setbox` and printed later by `\maketitle`). Live
+    /// compiles feed the unwrapped inner body into the first paragraph's captured context.
+    pub deferred_body: bool,
 }
 
 impl EngineUnit {
@@ -132,6 +136,45 @@ impl EngineUnit {
             "begin": { "nfss": nfss, "color": color },
         })
     }
+}
+
+/// Strip the outermost `\begin{name}...\end{name}` wrapper from an environment span, returning
+/// the inner body slice (trimmed of outer newlines/spaces). Returns `None` if `text` is not a
+/// single matched environment.
+pub fn unwrap_outer_env(text: &str) -> Option<&str> {
+    let mut t = text.trim();
+    while t.starts_with('%') {
+        t = t.split_once('\n')?.1.trim_start();
+    }
+    let rest = t.strip_prefix("\\begin{")?;
+    let close_brace = rest.find('}')?;
+    let name = rest[..close_brace].trim();
+    if name.is_empty() || name.contains(['\\', '{', '}']) {
+        return None;
+    }
+    let after_begin = &rest[close_brace + 1..];
+    let end_tag = format!("\\end{{{name}}}");
+    let end_pos = after_begin.rfind(&end_tag)?;
+    let trailing = after_begin[end_pos + end_tag.len()..].trim();
+    if !trailing.is_empty() && !trailing.starts_with('%') {
+        return None;
+    }
+    Some(after_begin[..end_pos].trim())
+}
+
+/// Whether a nested deferred metadata environment (`keywords` / `IEEEkeywords`) inside a
+/// `deferred_body` span changed between `old` and `cur` and therefore needs a background pass.
+pub fn deferred_meta_changed(old: &str, cur: &str) -> bool {
+    fn meta_slice<'a>(s: &'a str, env: &str) -> Option<&'a str> {
+        let open = format!("\\begin{{{env}}}");
+        let close = format!("\\end{{{env}}}");
+        let a = s.find(&open)?;
+        let b = s[a..].find(&close)?;
+        Some(&s[a..a + b + close.len()])
+    }
+    ["keywords", "IEEEkeywords"]
+        .iter()
+        .any(|env| meta_slice(old, env) != meta_slice(cur, env))
 }
 
 /// Snapshot spans of a file buffer (what the session records when a pass starts).

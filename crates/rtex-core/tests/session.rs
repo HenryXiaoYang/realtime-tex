@@ -2198,3 +2198,252 @@ fn a_probe_on_a_text_with_a_tex_error_compares_the_rows() {
     s.close();
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn local_ieeetran_class_keeps_run_in_headings_live() {
+    let Ok(tl) = rtex_core::texlive::TexLive::discover() else {
+        eprintln!("SKIP: no lualatex");
+        return;
+    };
+    let kpse_bin = tl
+        .bin_dir
+        .as_ref()
+        .map(|d| d.join("kpsewhich"))
+        .unwrap_or_else(|| std::path::PathBuf::from("kpsewhich"));
+    let kpse = std::process::Command::new(kpse_bin)
+        .arg("IEEEtran.cls")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|s| !s.is_empty());
+    let Some(cls_path) = kpse else {
+        eprintln!("SKIP: no IEEEtran.cls");
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("rtex-session-{}-local-ieee", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::copy(&cls_path, project.join("IEEEtran.cls")).unwrap();
+    let main = "\\documentclass[journal]{IEEEtran}\n\\begin{document}\n\
+                \\section{Method}\nIntroductory words.\n\n\
+                \\subsubsection{Run-in title}\nBody words after the run-in heading.\n\n\
+                Following paragraph words.\n\\end{document}\n";
+    std::fs::write(project.join("main.tex"), main).unwrap();
+    let mut cfg = SessionConfig::new(&project, "main.tex");
+    cfg.build_dir = root.join("build");
+    cfg.debounce = Duration::from_secs(60);
+    let s = Session::open(cfg).unwrap();
+    wait_layout(&s);
+    let pos = s
+        .document_text("main.tex")
+        .unwrap()
+        .find("Body words")
+        .unwrap();
+    let r = s
+        .apply_edit(
+            "main.tex",
+            Edit {
+                start_byte: pos,
+                end_byte: pos,
+                text: "Live ".into(),
+            },
+        )
+        .unwrap();
+    assert_eq!(r.routed, "fast", "local IEEEtran run-in: {:?}", r.reasons);
+    let (ev, _) = wait(
+        &s,
+        60,
+        |e| matches!(e, Event::ParagraphUpdate { edit_id, .. } if *edit_id == r.edit_id),
+    );
+    assert!(
+        matches!(ev, Some(Event::ParagraphUpdate { ref status, .. }) if status == "ok"),
+        "expected live ParagraphUpdate, got {ev:?}"
+    );
+    s.close();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn deferred_abstract_with_title_before_it_goes_live() {
+    if rtex_core::texlive::TexLive::discover().is_err() {
+        eprintln!("SKIP: no lualatex");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("rtex-session-{}-def-title", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(
+        project.join("titlefirst.cls"),
+        "\\NeedsTeXFormat{LaTeX2e}\n\
+         \\ProvidesClass{titlefirst}\n\
+         \\LoadClass{article}\n\
+         \\def\\@abstract{}\n\
+         \\RenewDocumentEnvironment{abstract}{+b}{\\gdef\\@abstract{#1}}{}\n\
+         \\renewcommand{\\maketitle}{\\par\\noindent\\@title\\par\\noindent\\@author\\par\\@abstract\\par}\n",
+    )
+    .unwrap();
+    let main = "\\documentclass{titlefirst}\n\
+                \\title{Traffic Flow Optimization}\n\
+                \\author{Alice Researcher}\n\
+                \\begin{document}\n\
+                \\begin{abstract}\n\
+                We study traffic flow optimization in large cities with the main theorem.\n\
+                \\end{abstract}\n\
+                \\maketitle\n\n\
+                Body text.\n\\end{document}\n";
+    std::fs::write(project.join("main.tex"), main).unwrap();
+    let mut cfg = SessionConfig::new(&project, "main.tex");
+    cfg.build_dir = root.join("build");
+    cfg.debounce = Duration::from_secs(60);
+    let s = Session::open(cfg).unwrap();
+    wait_layout(&s);
+    let pos = s
+        .document_text("main.tex")
+        .unwrap()
+        .find("main theorem")
+        .unwrap();
+    let r = s
+        .apply_edit(
+            "main.tex",
+            Edit {
+                start_byte: pos,
+                end_byte: pos,
+                text: "new ".into(),
+            },
+        )
+        .unwrap();
+    assert_eq!(r.routed, "fast", "deferred abstract: {:?}", r.reasons);
+    let (ev, _) = wait(
+        &s,
+        60,
+        |e| matches!(e, Event::ParagraphUpdate { edit_id, .. } | Event::BackgroundScheduled { edit_id, .. } if *edit_id == r.edit_id),
+    );
+    assert!(
+        matches!(ev, Some(Event::ParagraphUpdate { ref status, .. }) if status == "ok"),
+        "expected live ParagraphUpdate (not title mismatch), got {ev:?}"
+    );
+    s.close();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn deferred_abstract_with_list_and_keywords_goes_live() {
+    if rtex_core::texlive::TexLive::discover().is_err() {
+        eprintln!("SKIP: no lualatex");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("rtex-session-{}-def-list", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(
+        project.join("kwcls.cls"),
+        "\\NeedsTeXFormat{LaTeX2e}\n\
+         \\ProvidesClass{kwcls}\n\
+         \\LoadClass{article}\n\
+         \\def\\@abstract{}\n\
+         \\def\\@keywords{}\n\
+         \\RenewDocumentEnvironment{abstract}{+b}{\\gdef\\@abstract{#1}}{}\n\
+         \\NewDocumentEnvironment{keywords}{+b}{\\gdef\\@keywords{#1}}{}\n\
+         \\renewcommand{\\maketitle}{\\begin{center}\\textbf{Sheet}\\end{center}\\@abstract\\par\\noindent\\textbf{Keywords:} \\@keywords\\par}\n",
+    )
+    .unwrap();
+    let main = "\\documentclass{kwcls}\n\\begin{document}\n\
+                \\begin{abstract}\n\
+                Opening summary sentence on optimization and sensitivity before the bullet points.\n\
+                \\begin{itemize}\n\
+                \\item First contribution of the model.\n\
+                \\item Second contribution of the model, a sensitivity result.\n\
+                \\end{itemize}\n\
+                \\begin{keywords}\n\
+                optimization; sensitivity; contribution\n\
+                \\end{keywords}\n\
+                \\end{abstract}\n\
+                \\maketitle\n\n\
+                Body text.\n\\end{document}\n";
+    std::fs::write(project.join("main.tex"), main).unwrap();
+    let mut cfg = SessionConfig::new(&project, "main.tex");
+    cfg.build_dir = root.join("build");
+    cfg.debounce = Duration::from_secs(60);
+    let s = Session::open(cfg).unwrap();
+    wait_layout(&s);
+    let pos = s
+        .document_text("main.tex")
+        .unwrap()
+        .find("Opening summary")
+        .unwrap();
+    let r = s
+        .apply_edit(
+            "main.tex",
+            Edit {
+                start_byte: pos,
+                end_byte: pos,
+                text: "Revised ".into(),
+            },
+        )
+        .unwrap();
+    assert_eq!(r.routed, "fast", "abstract with list: {:?}", r.reasons);
+    let (ev, _) = wait(
+        &s,
+        60,
+        |e| matches!(e, Event::ParagraphUpdate { edit_id, .. } | Event::BackgroundScheduled { edit_id, .. } if *edit_id == r.edit_id),
+    );
+    assert!(
+        matches!(ev, Some(Event::ParagraphUpdate { ref status, .. }) if status == "ok"),
+        "expected live ParagraphUpdate for abstract+itemize, got {ev:?}"
+    );
+    s.close();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn external_listing_maps_all_lines_and_survives_following_bibliography() {
+    if rtex_core::texlive::TexLive::discover().is_err() {
+        eprintln!("SKIP: no lualatex");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("rtex-session-{}-lst-bib", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(
+        project.join("sample.py"),
+        "a = 1\nb = 2\nc = 3\nd = 4\ne = 5\nf = 6\n",
+    )
+    .unwrap();
+    let main = "\\documentclass{article}\n\\usepackage{listings}\n\\begin{document}\n\
+                Intro paragraph.\n\n\
+                \\lstinputlisting{sample.py}\n\n\
+                \\begin{thebibliography}{9}\n\
+                \\bibitem{k} Knuth, 1984.\n\
+                \\end{thebibliography}\n\
+                \\end{document}\n";
+    std::fs::write(project.join("main.tex"), main).unwrap();
+    let mut cfg = SessionConfig::new(&project, "main.tex");
+    cfg.build_dir = root.join("build");
+    cfg.debounce = Duration::from_secs(60);
+    let s = Session::open(cfg).unwrap();
+    let Event::LayoutUpdate { placements, .. } = wait_layout(&s) else {
+        unreachable!()
+    };
+    let doc = s.document_text("main.tex").unwrap();
+    let lst_span = s
+        .spans("main.tex")
+        .into_iter()
+        .find(|sp| doc[sp.range.clone()].contains("\\lstinputlisting"))
+        .expect("listing span");
+    let lst_rows: usize = placements
+        .iter()
+        .find(|p| p.par_id == lst_span.id)
+        .map(|p| p.fragments.iter().map(|f| f.baselines.len()).sum())
+        .unwrap_or(0);
+    assert_eq!(
+        lst_rows, 6,
+        "all 6 lines of sample.py should map to the listing span"
+    );
+    s.close();
+    let _ = std::fs::remove_dir_all(&root);
+}
