@@ -169,7 +169,7 @@ On a 111-page document with 120 pictures this took a pass from 45 s to 18 s. The
 uses the same cache, so editing a sentence that shares a unit with a plot costs the sentence,
 not the plot.
 
-**Provisional layouts.** When a document needs several passes and each takes two seconds or
+**Provisional layouts.** When a document needs several passes and each takes half a second or
 more, rtex delivers each finished pass right away (`Converging`) instead of waiting for the
 last one. Only page numbers and references may still change.
 

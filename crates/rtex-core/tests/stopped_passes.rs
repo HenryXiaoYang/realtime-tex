@@ -1,5 +1,5 @@
-//! A pass whose LaTeX loops ends when its text is corrected or its session closes (#89).
-//! Skipped without lualatex.
+//! A pass whose LaTeX loops ends when its text is corrected or its session closes (#89), and a
+//! run of several passes shows the first one (#88). Skipped without lualatex.
 
 use rtex_core::{Convergence, Event, Session, SessionConfig};
 use std::time::{Duration, Instant};
@@ -67,4 +67,20 @@ fn closing_a_session_stops_a_looping_pass() {
     s.close();
     // `close` waits for the TeX processes: it returns only once the loop is gone
     assert!(t0.elapsed() < Duration::from_secs(60));
+}
+
+#[test]
+fn the_first_of_several_passes_is_shown_while_the_next_runs() {
+    let main = GOOD.replace(
+        "Hello",
+        "\\directlua{os.sleep(1)}\\tableofcontents\\section{One} Hello",
+    );
+    let Some(s) = open("provisional", &main) else {
+        return;
+    };
+    let seen = layouts_until_settled(&s);
+    let Convergence::Converging { pass: 1, reasons } = &seen[0] else {
+        panic!("{seen:?}");
+    };
+    assert_eq!(reasons, &["another pass is running"]);
 }

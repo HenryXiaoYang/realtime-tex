@@ -369,7 +369,7 @@ impl LayoutStore {
         split
     }
 
-    /// Reads the pass's page lists and returns the pages that changed.
+    /// Reads the pass's page lists and returns the pages a host has to draw again.
     fn install_pages(&mut self, cap: &CaptureResult) -> anyhow::Result<Vec<i64>> {
         // a page whose capture bytes are unchanged keeps its decoded list (after an edit most
         // pages are): read and hash every page, decode only the others
@@ -395,7 +395,12 @@ impl LayoutStore {
         for (n, h, dl) in fresh {
             let dl = match dl {
                 Some(dl) => {
-                    changed.push(n);
+                    // (a degraded page's list does not tell all that is on it)
+                    let same =
+                        |old: &Arc<DisplayList>| dl.is_exact() && dl.same_but_renumbered(old);
+                    if !old_pages.get(&n).is_some_and(same) {
+                        changed.push(n);
+                    }
                     dl
                 }
                 None => old_pages.remove(&n).expect("checked above"),
@@ -615,6 +620,23 @@ mod install_tests {
         // a page that went away is reported changed
         assert_eq!(s.install(&cap(1), vec![], 3).unwrap(), vec![2]);
         assert_eq!(s.pages.len(), 1);
+        // a page whose units were only renumbered has the new numbers but is not reported,
+        // unless its list does not tell all that is on it
+        let numbered = |unit: i64, flags: &str| {
+            let line = format!(r#"{{"unit":{unit},"x":0,"y":0,"w":9,"h":1,"d":0}}"#);
+            let json = format!(r#"{{"kind":"page","page":1,"lines":[{line}],"flags":{flags}}}"#);
+            let dl = DisplayList::from_json(&json).unwrap();
+            std::fs::write(dir.join("main.rtex-page1.bin"), dl.to_binary()).unwrap();
+        };
+        numbered(3, "{}");
+        assert_eq!(s.install(&cap(1), vec![], 4).unwrap(), vec![1]);
+        numbered(4, "{}");
+        assert_eq!(s.install(&cap(1), vec![], 5).unwrap(), Vec::<i64>::new());
+        assert_eq!(s.pages[&1].lines[0].unit, 4);
+        numbered(4, r#"{"literal":1}"#);
+        s.install(&cap(1), vec![], 6).unwrap();
+        numbered(5, r#"{"literal":1}"#);
+        assert_eq!(s.install(&cap(1), vec![], 7).unwrap(), vec![1]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

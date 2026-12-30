@@ -20,6 +20,11 @@
   MiKTeX on Windows, macOS and Linux, and the READMEs point to it instead of
   `scripts/install-texlive.sh`, which stays as a development and CI tool. The error for a missing
   `lualatex` says what to install.
+- A document that needs several passes shows the first one after half a second instead of two
+  (`Converging`), so a new heading in a long document is on the page before the table of contents
+  has settled (#88).
+- `pages_changed` leaves out pages on which only the `par` and `unit` numbers moved. After a new
+  paragraph those were all the pages below it.
 - An edit made during a full compile of several passes no longer waits for all of them: the
   compile ends after the current pass, its layout shows as `Stale`, and the next compile goes on
   from its auxiliary files.

@@ -173,7 +173,7 @@ and its left edge at `f.xs[j]`; then draw its items.
 
 | Field | What to do with it |
 |---|---|
-| `pages_changed` | display lists of the pages that differ from the previous layout, and whether each one is `exact`. Replace those pages. |
+| `pages_changed` | display lists of the pages that look different from the previous layout, and whether each one is `exact`. Replace those pages. A page you keep may have outdated `par` and `unit` numbers: use them only to compare lines within a page. |
 | `pages_total` | page count. Drop pages beyond it. |
 | `pdf_fallback` | a PDF of this layout, set whenever any page is degraded. Draw non-exact pages from it with your PDF renderer. The file stays valid until two layouts later. |
 | `placements` | where every unit's rows are now. Use these to re-anchor live results you are still showing. |

@@ -85,8 +85,8 @@ pub(super) fn run_background_pass(s: &Shared) {
 }
 
 /// A pass of a multi-pass run that took long enough to be worth showing before the run is
-/// stable (TikZ-heavy documents: 45 s per pass, three passes to converge).
-pub(super) const PROVISIONAL_LAYOUT_AFTER: Duration = Duration::from_secs(2);
+/// stable: the user waits for the run's other passes otherwise.
+pub(super) const PROVISIONAL_LAYOUT_AFTER: Duration = Duration::from_millis(500);
 
 /// `Shared::pass_patience` before any pass has shown how long one takes.
 pub(super) const FIRST_PASS_PATIENCE: Duration = Duration::from_secs(30);
