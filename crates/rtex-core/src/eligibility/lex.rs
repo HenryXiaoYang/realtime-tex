@@ -66,7 +66,7 @@ pub(super) fn env_name(text: &str, i: usize, what: &str) -> Option<(String, usiz
 /// The position after the `\end{env}` that closes an environment whose body starts at `from`
 /// (`\begin{env}` already consumed), counting nested environments of the same name. None when
 /// the environment is not closed.
-pub(super) fn skip_env_body(text: &str, from: usize, env: &str) -> Option<usize> {
+pub(crate) fn skip_env_body(text: &str, from: usize, env: &str) -> Option<usize> {
     let begin = format!("\\begin{{{env}}}");
     let end = format!("\\end{{{env}}}");
     let mut depth = 1usize;
@@ -91,7 +91,7 @@ pub(super) fn skip_env_body(text: &str, from: usize, env: &str) -> Option<usize>
 }
 
 /// The index after the `{…}` or `[…]` group that opens at `b[i]` (`\` escapes a character).
-pub(super) fn group_end(b: &[u8], i: usize) -> Option<usize> {
+pub(crate) fn group_end(b: &[u8], i: usize) -> Option<usize> {
     let bracket = b[i] == b'[';
     let mut depth = i32::from(!bracket);
     let mut j = i + 1;

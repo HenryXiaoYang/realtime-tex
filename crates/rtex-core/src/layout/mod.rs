@@ -1,12 +1,14 @@
 //! Versioned layout store: engine units (contexts + row placements) from the latest background
 //! pass, their mapping to host spans, page display lists, labels, and fragment construction.
 //!
-//! The types are here; `install` puts a pass in, `query` reads it, `compare` checks a live
-//! result against it.
+//! The types are here; `install` puts a pass in (with `abstracts` and `read_files` for units
+//! typeset away from their source), `query` reads it, `compare` checks a live result against it.
 
+mod abstracts;
 mod compare;
 mod install;
 mod query;
+mod read_files;
 
 pub use compare::compare_unit_rows;
 
@@ -65,6 +67,9 @@ pub struct EngineUnit {
     /// Capture unit ids this unit is made of: one, or several consecutive paragraph units that
     /// share a source span (`{\Large Title\par}` followed by a line of text), typeset as one box.
     pub uids: Vec<i64>,
+    /// An abstract that `\maketitle` printed (`abstracts`): the live engine typesets its body in
+    /// the context of its first paragraph there.
+    pub printed_elsewhere: bool,
 }
 
 impl EngineUnit {
@@ -98,6 +103,17 @@ impl EngineUnit {
     }
     pub fn name(&self) -> Option<&str> {
         self.captured.name.as_deref()
+    }
+    /// Whether a source of this shape can be the unit's.
+    pub fn has_shape(&self, shape: &UnitShape) -> bool {
+        match (shape, self.kind()) {
+            (UnitShape::Par, "par") => true,
+            (UnitShape::Env(_), "par") => self.printed_elsewhere,
+            (UnitShape::Env(n), "env") | (UnitShape::Heading(n), "heading") => {
+                Some(n.as_str()) == self.name()
+            }
+            _ => false,
+        }
     }
     pub fn rows(&self) -> i64 {
         self.captured.placements.len() as i64

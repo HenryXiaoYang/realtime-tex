@@ -7,6 +7,7 @@ use super::pass_deliver::*;
 use super::pass_standby::*;
 use super::state::*;
 use crate::background::{run_pass_with_runner, snapshot_dir, write_snapshot};
+use crate::capture::StopCheck;
 use crate::document::Revision;
 use crate::layout::SnapshotSpan;
 use anyhow::Result;
@@ -84,8 +85,30 @@ pub(super) fn run_background_pass(s: &Shared) {
 }
 
 /// A pass of a multi-pass run that took long enough to be worth showing before the run is
-/// stable (TikZ-heavy documents: 45 s per pass, three passes to converge).
-pub(super) const PROVISIONAL_LAYOUT_AFTER: Duration = Duration::from_secs(2);
+/// stable: the user waits for the run's other passes otherwise.
+pub(super) const PROVISIONAL_LAYOUT_AFTER: Duration = Duration::from_millis(500);
+
+/// `Shared::pass_patience` before any pass has shown how long one takes.
+pub(super) const FIRST_PASS_PATIENCE: Duration = Duration::from_secs(30);
+
+/// The patience after a pass that took `wall`.
+fn patience_after(wall: Duration) -> Duration {
+    (wall * 3).max(Duration::from_secs(5))
+}
+
+/// Why a lualatex of this session that has run for `ran` is to be stopped, if it is.
+pub(super) fn stop_reason(s: &Shared, ran: Duration) -> Option<String> {
+    if s.shutdown.load(Ordering::SeqCst) {
+        return Some("the session was closed".into());
+    }
+    let limit = s.cfg.pass_timeout;
+    (ran >= limit).then(|| {
+        format!(
+            "it reached the time limit of a pass, {} s (does the document loop forever?)",
+            limit.as_secs_f64()
+        )
+    })
+}
 
 pub(super) fn run_background_pass_inner(s: &Shared) {
     let t0 = Instant::now();
@@ -144,13 +167,21 @@ pub(super) fn run_background_pass_inner(s: &Shared) {
     };
     let finished = |cap: &crate::capture::CaptureResult| {
         *s.last_pass_dir.lock() = Some(cap.out_dir.clone());
+        *s.pass_patience.lock() = patience_after(cap.wall);
+    };
+    let edited_since = || s.source_revision.load(Ordering::SeqCst) > rev;
+    let stop = |ran: Duration| {
+        stop_reason(s, ran).or_else(|| {
+            (edited_since() && ran >= *s.pass_patience.lock())
+                .then(|| "its text has been edited since".into())
+        })
     };
     let spans_for_provisional = spans.clone();
     let mut pass_started = Instant::now();
     let mut on_pass = |cap: &crate::capture::CaptureResult, pass: u32| {
         // edited since: settling the old text would only delay the run of the new one, which
         // starts from this pass's aux files; this pass is delivered as `Stale`
-        if s.source_revision.load(Ordering::SeqCst) > rev {
+        if edited_since() {
             return false;
         }
         // the host sees the provisional layout before the cache absorbs the pass's pictures
@@ -186,7 +217,15 @@ pub(super) fn run_background_pass_inner(s: &Shared) {
             .and_then(|t| crate::split_preamble(t))
             .map(|(p, _)| crate::document::hash_str(p));
         let mut runner = |_pass: u32| -> Result<crate::capture::CaptureResult> {
-            standby_pass(s, pre_hash, &texts, &unit_envs, &prepare_dir, &finished)
+            standby_pass(
+                s,
+                pre_hash,
+                &texts,
+                &unit_envs,
+                &prepare_dir,
+                &finished,
+                &stop,
+            )
         };
         run_pass_with_runner(
             crate::background::PassPlan {
@@ -205,7 +244,15 @@ pub(super) fn run_background_pass_inner(s: &Shared) {
         // plain passes: a fresh lualatex per pass in pass-0 (sequential, so one directory)
         let dir = pass_dir(s, 0);
         let mut runner = |_pass: u32| -> Result<crate::capture::CaptureResult> {
-            plain_pass(s, &dir, &snap_dir, &unit_envs, &prepare_dir, &finished)
+            plain_pass(
+                s,
+                &dir,
+                &snap_dir,
+                &unit_envs,
+                &prepare_dir,
+                &finished,
+                &stop,
+            )
         };
         run_pass_with_runner(
             crate::background::PassPlan {
@@ -223,6 +270,15 @@ pub(super) fn run_background_pass_inner(s: &Shared) {
     };
     let outcome = match result {
         Ok(o) => o,
+        // the pass of the new text says how that one compiles
+        Err(e) if edited_since() => {
+            log::info!("background pass of an older text: {e:#}");
+            // text that needs longer than the patience must still get a layout while the user
+            // types on
+            *s.pass_patience.lock() *= 2;
+            s.bg_signal.0.send(BgCmd::Pass).ok();
+            return;
+        }
         Err(e) => {
             failed(format!("background pass: {e:#}"));
             return;
@@ -410,6 +466,7 @@ fn standby_pass(
     unit_envs: &str,
     prepare_dir: &dyn Fn(&Path),
     finished: &dyn Fn(&crate::capture::CaptureResult),
+    stop: StopCheck,
 ) -> Result<crate::capture::CaptureResult> {
     let ready = {
         let mut slot = s.standby.lock();
@@ -443,12 +500,7 @@ fn standby_pass(
     if let Ok(next) = spawn_standby(s, texts, unit_envs, other) {
         *s.standby.lock() = Some(next);
     }
-    let cap = w.run(
-        &s.cfg.project_root,
-        texts,
-        &s.cfg.main_file,
-        Some(s.cfg.pass_timeout),
-    )?;
+    let cap = w.run(&s.cfg.project_root, texts, &s.cfg.main_file, Some(stop))?;
     finished(&cap);
     Ok(cap)
 }
@@ -461,6 +513,7 @@ fn plain_pass(
     unit_envs: &str,
     prepare_dir: &dyn Fn(&Path),
     finished: &dyn Fn(&crate::capture::CaptureResult),
+    stop: StopCheck,
 ) -> Result<crate::capture::CaptureResult> {
     prepare_dir(dir);
     let cap = crate::capture::run_capture_with(
@@ -470,7 +523,7 @@ fn plain_pass(
         dir,
         true,
         unit_envs,
-        Some(s.cfg.pass_timeout),
+        Some(stop),
     )?;
     finished(&cap);
     Ok(cap)

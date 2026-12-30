@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Outcome of a probe compile (probe mode).
 #[derive(Debug, Clone)]
@@ -138,6 +138,9 @@ pub(super) struct Shared {
     /// Directory of the last finished background pass (its aux family seeds the next pass;
     /// its PDF and capture files stay until a later pass reuses the directory).
     pub(super) last_pass_dir: Mutex<Option<PathBuf>>,
+    /// How long a pass may go on once its text has been edited: about to end, it still shows the
+    /// pages of a moment ago; looping, it only holds up the pass of the new text.
+    pub(super) pass_patience: Mutex<Duration>,
     /// `PassPlan::biber_ran_on` of this session's passes.
     pub(super) biber_ran_on: Mutex<Option<(u64, Vec<u8>)>>,
     /// The picture cache index as of a layout version (the live engine reuses cached pictures).

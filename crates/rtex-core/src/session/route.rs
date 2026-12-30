@@ -62,9 +62,11 @@ impl Session {
             });
         let cache_vouched = pictures_only && pics_n > 0 && pics_cached == pics_n;
         let mut pics_required = false;
-        match layout.unit(span.id) {
+        let unit = layout.unit(span.id);
+        match unit {
             Some(eu) => {
-                if needs_probe {
+                // (which rows an abstract printed elsewhere has is a guess to be proven)
+                if needs_probe || eu.printed_elsewhere {
                     let verdict = self
                         .shared
                         .live
@@ -76,7 +78,7 @@ impl Session {
                         Some(ProbeVerdict::Mismatch(why)) | Some(ProbeVerdict::Leak(why)) => {
                             reasons.push(format!("unverified: {why}"))
                         }
-                        None if cache_vouched => pics_required = true,
+                        None if cache_vouched && !eu.printed_elsewhere => pics_required = true,
                         None => {
                             if layout.snapshot_text(span.id).is_some() {
                                 probe = true;
@@ -146,16 +148,16 @@ impl Session {
         if let Some(d) = derived_from {
             self.shared.live.lock().unit(span.id).derived = Some(d);
         }
+        let inputted = self.shared.inputted.lock().contains(rel_path);
+        let source = crate::document::fast_source(fb, span, inputted);
         let req = FastRequest {
             warmup: false,
             par_id: span.id,
             edit_id,
             span_hash: span.hash,
-            source: crate::document::fast_source(
-                fb,
-                span,
-                self.shared.inputted.lock().contains(rel_path),
-            ),
+            source: unit
+                .map_or(&*source, |u| u.live_source(&source))
+                .to_string(),
             pics,
             pics_n,
             seq,
@@ -470,13 +472,7 @@ fn unit_refusals(
     ) {
         reasons.push(reason_str(&r));
     }
-    let shape_ok = match (&shape, c.kind.as_str()) {
-        (UnitShape::Par, "par") => true,
-        (UnitShape::Env(n), "env") => Some(n.as_str()) == c.name.as_deref(),
-        (UnitShape::Heading(n), "heading") => Some(n.as_str()) == c.name.as_deref(),
-        _ => false,
-    };
-    if !shape_ok {
+    if !eu.has_shape(shape) {
         reasons.push(reason_str(&Reason::KindMismatch));
     }
     if let Some((lv, ms)) = over_budget {

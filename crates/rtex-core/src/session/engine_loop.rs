@@ -295,10 +295,10 @@ impl EngineLoop {
         let s = self.s.clone();
         let (text, lv) = {
             let layout = s.layout.lock();
-            (
-                layout.snapshot_text(req.par_id).map(|t| t.to_string()),
-                layout.layout_version,
-            )
+            let unit = layout.unit(req.par_id);
+            let text = layout.snapshot_text(req.par_id);
+            let text = text.map(|t| unit.map_or(t, |u| u.live_source(t)).to_string());
+            (text, layout.layout_version)
         };
         // bound first: a guard in a `match` scrutinee would live through the arms, and the
         // arm that stores the verdict takes the same lock again (a self-deadlock)

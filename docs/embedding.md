@@ -93,7 +93,7 @@ briefly. The live engine and the background passes run on their own threads.
 | `max_passes` | `max_passes` | | 5 | passes per layout before giving up (`PassLimitReached`) |
 | `fast_budget` | `fast_budget_ms` | `--fast-budget-ms` | 50 ms | a unit slower than this three times in a row waits for the pass |
 | `compile_timeout` | `compile_timeout_ms` | `--compile-timeout-ms` | 5 s | a live compile that takes longer is killed and the engine restarted |
-| `pass_timeout` | `pass_timeout_ms` | `--pass-timeout-ms` | 5 min | a background or export lualatex run that takes longer is killed and the layout reports `Failed` |
+| `pass_timeout` | `pass_timeout_ms` | `--pass-timeout-ms` | 5 min | a background or export lualatex run that takes longer is killed and the layout reports `Failed`; once its text has been edited, a background run is killed much sooner, without a report, and the new text is compiled |
 | `eligibility` | `eligibility` | `--eligibility` | `probe` | `probe` verifies unknown commands by comparison; `allowlist` only allows known ones |
 | `math_owner_attribute` | `math_owner_attribute` | `--math-owner-attribute` | none / `null` | observe host ids on this one LuaTeX attribute (`0..65535`) |
 | `trusted_macros` | `trusted_macros` | | none | macros you vouch for, treated as allow-listed |
@@ -173,7 +173,7 @@ and its left edge at `f.xs[j]`; then draw its items.
 
 | Field | What to do with it |
 |---|---|
-| `pages_changed` | display lists of the pages that differ from the previous layout, and whether each one is `exact`. Replace those pages. |
+| `pages_changed` | display lists of the pages that look different from the previous layout, and whether each one is `exact`. Replace those pages. A page you keep may have outdated `par` and `unit` numbers: use them only to compare lines within a page. |
 | `pages_total` | page count. Drop pages beyond it. |
 | `pdf_fallback` | a PDF of this layout, set whenever any page is degraded. Draw non-exact pages from it with your PDF renderer. The file stays valid until two layouts later. |
 | `placements` | where every unit's rows are now. Use these to re-anchor live results you are still showing. |

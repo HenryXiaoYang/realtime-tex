@@ -3,8 +3,13 @@
 use super::classify_source;
 use super::lex::*;
 use super::reason::*;
+use super::styles::*;
 use super::vocab_envs::*;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+
+const AMS_CLASSES: [&str; 3] = ["amsart", "amsproc", "amsbook"];
+const IEEE_CLASS: &str = "IEEEtran";
 
 #[derive(Debug, Clone, Default)]
 pub struct Policy {
@@ -50,28 +55,21 @@ pub struct Policy {
 impl Policy {
     /// Derive package facts and theorem environments from the document preamble.
     pub fn from_preamble(preamble: &str, trusted: &[String], unit_envs: &[String]) -> Policy {
-        let text = strip_comments(preamble);
-        let has_pkg = |name: &str| -> bool {
-            let mut idx = 0;
-            while let Some(p) = text[idx..].find("\\usepackage") {
-                let s = idx + p;
-                let rest = &text[s..];
-                let end = rest.find('\n').map(|e| s + e).unwrap_or(text.len());
-                // the braced list may follow an optional argument
-                if let Some(bo) = text[s..end.max(s)].find('{') {
-                    if let Some(bc) = text[s + bo..].find('}') {
-                        if text[s + bo + 1..s + bo + bc]
-                            .split(',')
-                            .any(|n| n.trim() == name)
-                        {
-                            return true;
-                        }
-                    }
-                }
-                idx = s + 11;
-            }
-            text.contains(&format!("\\RequirePackage{{{name}}}"))
-        };
+        Policy::from_preamble_in(preamble, &[], trusted, unit_envs)
+    }
+
+    /// `from_preamble` for a document whose classes and packages may be in `folders`: what those
+    /// load and define counts like the preamble.
+    pub fn from_preamble_in(
+        preamble: &str,
+        folders: &[PathBuf],
+        trusted: &[String],
+        unit_envs: &[String],
+    ) -> Policy {
+        let preamble = strip_comments(preamble);
+        let styles = local_styles(&preamble, folders);
+        let mut text: String = styles.iter().map(|s| format!("{}\n", s.text)).collect();
+        text.push_str(&preamble);
         let mut theorem_envs = BTreeSet::new();
         let mut idx = 0;
         while let Some(p) = text[idx..].find("\\newtheorem") {
@@ -100,10 +98,10 @@ impl Policy {
             idx = s;
         }
         let mut packages = BTreeSet::new();
-        for (opts, names) in usepackages(&text) {
-            for n in names {
+        for load in loads(&text) {
+            for n in load.names {
                 packages.insert(n.clone());
-                if n == "xcolor" && opts.iter().any(|o| o == "table") {
+                if n == "xcolor" && load.options.iter().any(|o| o == "table") {
                     packages.insert("colortbl".into());
                 }
                 if n == "hyperref" {
@@ -121,10 +119,10 @@ impl Policy {
         let mut policy = Policy {
             trusted_macros: trusted.iter().cloned().collect(),
             theorem_envs,
-            amsmath: has_pkg("amsmath") || has_pkg("mathtools"),
-            graphicx: has_pkg("graphicx") || has_pkg("graphics"),
-            booktabs: has_pkg("booktabs"),
-            tabularx: has_pkg("tabularx"),
+            amsmath: packages.contains("amsmath"),
+            graphicx: packages.contains("graphicx") || packages.contains("graphics"),
+            booktabs: packages.contains("booktabs"),
+            tabularx: packages.contains("tabularx"),
             cite_ok: true,
             packages,
             trusted_math: BTreeSet::new(),
@@ -133,13 +131,17 @@ impl Policy {
             heading_macros: BTreeMap::new(),
             user_inner_envs: BTreeSet::new(),
             list_envs,
-            standalone_class: document_class(&text) == Some("standalone"),
+            standalone_class: document_class(&preamble) == Some("standalone"),
             own_headings: ["subsection", "subsubsection"]
                 .into_iter()
-                .filter(|h| redefines(&text, h))
+                .filter(|h| {
+                    // a copy of the class itself defines them as `segment_rules` expects
+                    let mut others = styles.iter().filter(|s| !has_run_in(&s.name));
+                    redefines(&preamble, h) || others.any(|s| redefines(&s.text, h))
+                })
                 .collect(),
         };
-        trust_user_macros(&mut policy, &text);
+        trust_user_macros(&mut policy, &preamble);
         trust_user_environments(&mut policy, &text);
         policy
     }
@@ -149,11 +151,10 @@ impl Policy {
     /// title in its span (other classes' run-in headings are only known from the capture).
     pub fn segment_rules(&self) -> crate::document::SegmentRules {
         let mut run_in: Vec<String> = RUN_IN_HEADINGS.iter().map(|h| h.to_string()).collect();
-        let ams = ["amsart", "amsproc", "amsbook"];
-        let ams = ams.iter().any(|c| self.has_package(c));
+        let ams = AMS_CLASSES.iter().any(|c| self.has_package(c));
         let by_class = [
             ("subsection", ams),
-            ("subsubsection", ams || self.has_package("IEEEtran")),
+            ("subsubsection", ams || self.has_package(IEEE_CLASS)),
         ];
         for (h, _) in by_class.iter().filter(|(_, is)| *is) {
             if !self.own_headings.contains(h) {
@@ -184,6 +185,11 @@ impl Policy {
             .collect::<Vec<_>>()
             .join(",")
     }
+}
+
+/// Whether the class `name` sets `\subsection` or `\subsubsection` run-in (`segment_rules`).
+fn has_run_in(name: &str) -> bool {
+    AMS_CLASSES.contains(&name) || name == IEEE_CLASS
 }
 
 /// Whether the preamble's text defines the heading command `name` again (`\renewcommand`, `\def`,
@@ -251,6 +257,10 @@ fn trust_user_environments(policy: &mut Policy, text: &str) {
     // is a block unit itself (the capture tags it like a theorem); otherwise it is typeset
     // inside the paragraph that uses it.
     for (name, nargs, begin, end) in user_environment_definitions(text) {
+        // a class's own machinery: `@` is a letter only there
+        if [&name, &begin, &end].iter().any(|s| s.contains('@')) {
+            continue;
+        }
         let mut b = format!("{begin} x {end}");
         for k in 1..=nargs {
             b = b.replace(&format!("#{k}"), "x");
@@ -294,42 +304,6 @@ fn document_class(text: &str) -> Option<&str> {
     };
     let name = rest.strip_prefix('{')?;
     Some(name[..name.find('}')?].trim())
-}
-
-/// `\usepackage[opts]{a,b}` / `\RequirePackage` occurrences as (options, names), and
-/// `\documentclass`: commands a class provides are allowed like a package's.
-pub(super) fn usepackages(text: &str) -> Vec<(Vec<String>, Vec<String>)> {
-    let mut out = Vec::new();
-    for key in ["\\usepackage", "\\RequirePackage", "\\documentclass"] {
-        let mut idx = 0;
-        while let Some(p) = text[idx..].find(key) {
-            let s = idx + p + key.len();
-            let rest = text[s..].trim_start();
-            let mut opts = Vec::new();
-            let mut r = rest;
-            if let Some(after) = r.strip_prefix('[') {
-                if let Some(e) = after.find(']') {
-                    opts = after[..e]
-                        .split(',')
-                        .map(|o| o.split('=').next().unwrap_or("").trim().to_string())
-                        .collect();
-                    r = after[e + 1..].trim_start();
-                }
-            }
-            if let Some(after) = r.strip_prefix('{') {
-                if let Some(e) = after.find('}') {
-                    let names = after[..e]
-                        .split(',')
-                        .map(|n| n.trim().to_string())
-                        .filter(|n| !n.is_empty())
-                        .collect();
-                    out.push((opts, names));
-                }
-            }
-            idx = s;
-        }
-    }
-    out
 }
 
 /// Simple macro definitions in the preamble: `\newcommand{\name}[n]{body}` (also `*`,

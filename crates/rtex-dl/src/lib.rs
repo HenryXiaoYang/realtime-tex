@@ -449,6 +449,26 @@ impl DisplayList {
             _ => BTreeMap::new(),
         }
     }
+    /// Whether this page list draws what `other` does and only its paragraph and unit numbers
+    /// moved. They count through the document: one new paragraph moves those of every later page.
+    pub fn same_but_renumbered(&self, other: &DisplayList) -> bool {
+        if self.lines.len() != other.lines.len() {
+            return false;
+        }
+        let shift = |number: fn(&Line) -> i64| {
+            let mut lines = self.lines.iter().zip(&other.lines);
+            lines
+                .find(|(a, _)| number(a) != 0)
+                .map_or(0, |(a, b)| number(b) - number(a))
+        };
+        let (par, unit) = (shift(|l| l.par), shift(|l| l.unit));
+        let mut moved = self.clone();
+        for l in &mut moved.lines {
+            l.par += if l.par != 0 { par } else { 0 };
+            l.unit += if l.unit != 0 { unit } else { 0 };
+        }
+        moved == *other
+    }
     pub fn is_exact(&self) -> bool {
         self.flags_map().is_empty()
     }
@@ -511,5 +531,31 @@ mod tests {
         let dl = DisplayList::from_json(s).unwrap();
         assert!(dl.fonts.is_empty());
         assert_eq!(dl.glyph_count(), 0);
+    }
+
+    #[test]
+    fn a_page_whose_numbers_moved_draws_the_same() {
+        // a line of paragraph `par` and unit `unit` at height `y`; 0: it has none
+        let page = |lines: &[(i64, i64, i64)]| {
+            let lines = lines
+                .iter()
+                .map(|(par, unit, y)| Line {
+                    par: *par,
+                    unit: *unit,
+                    y: *y,
+                    ..serde_json::from_str(r#"{"x":0,"y":0,"w":9,"h":1,"d":0}"#).unwrap()
+                })
+                .collect();
+            DisplayList {
+                lines,
+                ..Default::default()
+            }
+        };
+        let old = page(&[(0, 0, 1), (4, 7, 2), (5, 8, 3)]);
+        assert!(page(&[(0, 0, 1), (6, 8, 2), (7, 9, 3)]).same_but_renumbered(&old));
+        // a line moved; two paragraphs became one unit; a line went away
+        assert!(!page(&[(0, 0, 1), (6, 8, 2), (7, 9, 4)]).same_but_renumbered(&old));
+        assert!(!page(&[(0, 0, 1), (6, 8, 2), (7, 8, 3)]).same_but_renumbered(&old));
+        assert!(!page(&[(0, 0, 1), (6, 8, 2)]).same_but_renumbered(&old));
     }
 }

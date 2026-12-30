@@ -1,5 +1,6 @@
 //! Installing a finished pass as the current layout: units and their contexts, the mapping from units to source spans, and the page lists (a page whose bytes are unchanged keeps its decoded list).
 
+use super::read_files::ReadFiles;
 use super::{EngineUnit, LayoutStore, SnapshotSpan};
 use crate::capture::{CaptureResult, CapturedParagraph, CapturedUnit};
 use crate::document::{find_inputs, strip_comment, ParaId, Revision};
@@ -9,7 +10,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// The key of a file the capture names.
-fn project_file(name: &str) -> String {
+pub(super) fn project_file(name: &str) -> String {
     let file = crate::paths::key(name);
     file.trim_start_matches("./").to_string()
 }
@@ -104,11 +105,12 @@ impl LayoutStore {
         self.snapshot_revision = snapshot_revision;
         self.units.clear();
         self.by_span.clear();
-        let per_span_count = self.units_from_capture(cap, &snapshot);
-        self.merge_composite_units(per_span_count);
+        let changed = self.install_pages(cap)?;
+        self.units_from_capture(cap, &snapshot);
+        self.claim_printed_abstracts(&snapshot);
+        self.merge_composite_units();
         self.group_open_around(&snapshot);
         self.split_spans = self.find_split_spans(&snapshot);
-        let changed = self.install_pages(cap)?;
         self.snapshot_index = snapshot
             .iter()
             .enumerate()
@@ -147,21 +149,14 @@ impl LayoutStore {
             .collect();
     }
 
-    /// One engine unit per captured unit. Returns how many units each span got.
-    fn units_from_capture(
-        &mut self,
-        cap: &CaptureResult,
-        snapshot: &[SnapshotSpan],
-    ) -> HashMap<ParaId, usize> {
+    /// One engine unit per captured unit.
+    fn units_from_capture(&mut self, cap: &CaptureResult, snapshot: &[SnapshotSpan]) {
         let paras: HashMap<i64, &CapturedParagraph> =
             cap.json.paragraphs.iter().map(|p| (p.seq, p)).collect();
-        let mut per_span_count: HashMap<ParaId, usize> = HashMap::new();
+        let read_files = ReadFiles::of(snapshot);
         for u in &cap.json.units {
             let file = project_file(u.file.as_deref().unwrap_or("./main.tex"));
-            let span = source_span(u, &file, snapshot);
-            if let Some(id) = span {
-                *per_span_count.entry(id).or_default() += 1;
-            }
+            let span = source_span(u, &file, snapshot).or_else(|| read_files.reader(&file));
             let mut flags: BTreeMap<String, i64> = BTreeMap::new();
             let mut members = Vec::new();
             for seq in &u.seqs {
@@ -203,14 +198,14 @@ impl LayoutStore {
                 members,
                 span,
                 uids: vec![u.uid],
+                printed_elsewhere: false,
             });
         }
-        per_span_count
     }
 
     /// Joins the paragraph units of one span into a composite unit, then indexes the spans that
     /// have exactly one unit.
-    fn merge_composite_units(&mut self, mut per_span_count: HashMap<ParaId, usize>) {
+    fn merge_composite_units(&mut self) {
         // Several consecutive paragraph units in one span (an explicit \par, a title line followed
         // by a text line) form one composite unit: the fast path typesets the span as one box, and
         // its rows are the members' rows in order. The first member provides the context.
@@ -231,14 +226,20 @@ impl LayoutStore {
             }
         }
         let mut merged_away: Vec<usize> = Vec::new();
-        for (id, idxs) in idx_by_span.iter() {
+        for idxs in idx_by_span.values() {
             let mut idxs = idxs.clone();
             idxs.sort();
             // a run-in heading's unit ends with the list its text runs into; text that follows
-            // the list on the same line is in the heading's span
-            let runin = |i: usize| i == idxs[0] && self.units[i].captured.runin;
-            let mut each = idxs.iter();
-            if idxs.len() < 2 || !each.all(|&i| runin(i) || joinable(&self.units[i].captured)) {
+            // the list on the same line is in the heading's span. A table of contents has its
+            // heading above entries read from another file
+            let units: Vec<&EngineUnit> = idxs.iter().map(|&i| &self.units[i]).collect();
+            let (first, rest) = units.split_first().unwrap();
+            let heads = |u: &CapturedUnit| {
+                u.runin || (u.kind == "heading" && rest.iter().all(|r| r.captured.file != u.file))
+            };
+            let joins = |u: &EngineUnit| u.printed_elsewhere || joinable(&u.captured);
+            let first_joins = joins(first) || heads(&first.captured);
+            if rest.is_empty() || !first_joins || !rest.iter().all(|u| joins(u)) {
                 continue;
             }
             let (first, rest) = idxs.split_first().unwrap();
@@ -295,14 +296,17 @@ impl LayoutStore {
                 f.captured.advanced = Some(all);
             }
             f.uids.extend(uids);
-            per_span_count.insert(*id, 1);
         }
         for i in merged_away {
             self.units[i].span = None;
         }
+        let mut per_span_count: HashMap<ParaId, usize> = HashMap::new();
+        for id in self.units.iter().filter_map(|u| u.span) {
+            *per_span_count.entry(id).or_default() += 1;
+        }
         for (i, eu) in self.units.iter_mut().enumerate() {
             if let Some(id) = eu.span {
-                if per_span_count.get(&id).copied().unwrap_or(0) == 1 {
+                if per_span_count[&id] == 1 {
                     self.by_span.insert(id, i);
                 } else {
                     eu.span = None; // ambiguous: several units for one span
@@ -369,7 +373,7 @@ impl LayoutStore {
         split
     }
 
-    /// Reads the pass's page lists and returns the pages that changed.
+    /// Reads the pass's page lists and returns the pages a host has to draw again.
     fn install_pages(&mut self, cap: &CaptureResult) -> anyhow::Result<Vec<i64>> {
         // a page whose capture bytes are unchanged keeps its decoded list (after an edit most
         // pages are): read and hash every page, decode only the others
@@ -395,7 +399,12 @@ impl LayoutStore {
         for (n, h, dl) in fresh {
             let dl = match dl {
                 Some(dl) => {
-                    changed.push(n);
+                    // (a degraded page's list does not tell all that is on it)
+                    let same =
+                        |old: &Arc<DisplayList>| dl.is_exact() && dl.same_but_renumbered(old);
+                    if !old_pages.get(&n).is_some_and(same) {
+                        changed.push(n);
+                    }
                     dl
                 }
                 None => old_pages.remove(&n).expect("checked above"),
@@ -615,6 +624,23 @@ mod install_tests {
         // a page that went away is reported changed
         assert_eq!(s.install(&cap(1), vec![], 3).unwrap(), vec![2]);
         assert_eq!(s.pages.len(), 1);
+        // a page whose units were only renumbered has the new numbers but is not reported,
+        // unless its list does not tell all that is on it
+        let numbered = |unit: i64, flags: &str| {
+            let line = format!(r#"{{"unit":{unit},"x":0,"y":0,"w":9,"h":1,"d":0}}"#);
+            let json = format!(r#"{{"kind":"page","page":1,"lines":[{line}],"flags":{flags}}}"#);
+            let dl = DisplayList::from_json(&json).unwrap();
+            std::fs::write(dir.join("main.rtex-page1.bin"), dl.to_binary()).unwrap();
+        };
+        numbered(3, "{}");
+        assert_eq!(s.install(&cap(1), vec![], 4).unwrap(), vec![1]);
+        numbered(4, "{}");
+        assert_eq!(s.install(&cap(1), vec![], 5).unwrap(), Vec::<i64>::new());
+        assert_eq!(s.pages[&1].lines[0].unit, 4);
+        numbered(4, r#"{"literal":1}"#);
+        s.install(&cap(1), vec![], 6).unwrap();
+        numbered(5, r#"{"literal":1}"#);
+        assert_eq!(s.install(&cap(1), vec![], 7).unwrap(), vec![1]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

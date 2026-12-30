@@ -1,13 +1,12 @@
 //! Editing a session's documents: applying an edit, routing the touched units to the live engine or the background, and tracking the files a document pulls in.
 
-use super::config::*;
 use super::diag::*;
 use super::events::*;
 use super::pass_standby::*;
 use super::state::*;
-use super::Session;
+use super::{policy_of, Session};
 use crate::document::{Edit, EditOutcome, FileBuf, ParaId, Revision};
-use crate::eligibility::{definitions_changed, Policy};
+use crate::eligibility::definitions_changed;
 use crate::engine::FastServer;
 use anyhow::{anyhow, Result};
 use rtex_dl::DisplayList;
@@ -385,13 +384,7 @@ impl Session {
             *self.shared.preamble_inputs.lock() =
                 preamble_input_set(&texts, &self.shared.cfg.main_file);
             *self.shared.inputted.lock() = crate::document::inputted_files(&texts);
-            let mut policy = Policy::from_preamble(
-                &preamble,
-                &self.shared.cfg.trusted_macros,
-                &self.shared.cfg.unit_envs,
-            );
-            policy.permissive = self.shared.cfg.eligibility == EligibilityMode::Probe;
-            policy.math_owner_attribute = self.shared.cfg.math_owner_attribute;
+            let policy = policy_of(&preamble, &self.shared.cfg);
             let rules = policy.segment_rules();
             *self.shared.policy.lock() = policy;
             drop(files);
@@ -455,9 +448,11 @@ impl Session {
                     self.route_span(rel_path, &files, fb, span, rev, edit_id, &layout, &policy);
                 let live = req.is_some();
                 any_background |= !live
-                    || layout
-                        .snapshot_text(id)
-                        .is_some_and(|old| definitions_changed(old, &fb.text[span.range.clone()]));
+                    || layout.snapshot_text(id).is_some_and(|old| {
+                        let new = &fb.text[span.range.clone()];
+                        definitions_changed(old, new)
+                            || layout.unit(id).is_some_and(|u| u.changes_apart(old, new))
+                    });
                 if !live && self.shared.cfg.debug_dir.is_some() {
                     debug_request_line(
                         &self.shared,

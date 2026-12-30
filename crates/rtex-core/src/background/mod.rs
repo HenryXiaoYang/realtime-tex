@@ -12,7 +12,7 @@ pub use auxfiles::{copy_aux_family, read_aux_labels};
 pub use snapshot::{mirror_dirs, snapshot_dir, write_body_snapshot, write_snapshot};
 pub use standby::{StandbySpec, WarmEngine};
 
-use crate::capture::CaptureResult;
+use crate::capture::{CaptureResult, StopCheck};
 use crate::texlive::TexLive;
 use anyhow::Result;
 use auxfiles::*;
@@ -89,7 +89,7 @@ pub fn run_pass_with(
     bib: BibTool,
     instrumented: bool,
     unit_envs: &str,
-    limit: Option<std::time::Duration>,
+    stop: Option<StopCheck>,
 ) -> Result<PassOutcome> {
     let mut runner = |_pass: u32| {
         crate::capture::run_capture_with(
@@ -99,7 +99,7 @@ pub fn run_pass_with(
             out_dir,
             instrumented,
             unit_envs,
-            limit,
+            stop,
         )
     };
     run_pass_with_runner(
