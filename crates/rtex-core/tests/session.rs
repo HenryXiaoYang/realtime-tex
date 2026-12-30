@@ -2280,9 +2280,8 @@ fn deferred_abstract_with_title_before_it_goes_live() {
         "\\NeedsTeXFormat{LaTeX2e}\n\
          \\ProvidesClass{titlefirst}\n\
          \\LoadClass{article}\n\
-         \\RequirePackage{environ,etoolbox}\n\
          \\def\\@abstract{}\n\
-         \\RenewEnviron{abstract}{\\xdef\\@abstract{\\expandonce\\BODY}}\n\
+         \\RenewDocumentEnvironment{abstract}{+b}{\\gdef\\@abstract{#1}}{}\n\
          \\renewcommand{\\maketitle}{\\par\\noindent\\@title\\par\\noindent\\@author\\par\\@abstract\\par}\n",
     )
     .unwrap();
@@ -2345,11 +2344,10 @@ fn deferred_abstract_with_list_and_keywords_goes_live() {
         "\\NeedsTeXFormat{LaTeX2e}\n\
          \\ProvidesClass{kwcls}\n\
          \\LoadClass{article}\n\
-         \\RequirePackage{environ,etoolbox}\n\
          \\def\\@abstract{}\n\
          \\def\\@keywords{}\n\
-         \\RenewEnviron{abstract}{\\xdef\\@abstract{\\expandonce\\BODY}}\n\
-         \\NewEnviron{keywords}{\\xdef\\@keywords{\\expandonce\\BODY}}\n\
+         \\RenewDocumentEnvironment{abstract}{+b}{\\gdef\\@abstract{#1}}{}\n\
+         \\NewDocumentEnvironment{keywords}{+b}{\\gdef\\@keywords{#1}}{}\n\
          \\renewcommand{\\maketitle}{\\begin{center}\\textbf{Sheet}\\end{center}\\@abstract\\par\\noindent\\textbf{Keywords:} \\@keywords\\par}\n",
     )
     .unwrap();
