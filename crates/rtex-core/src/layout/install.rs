@@ -224,29 +224,43 @@ fn rendered_unit_text(pages: &BTreeMap<i64, Arc<DisplayList>>, uid: i64) -> Stri
     out
 }
 
-/// Fraction of `unit_norm` covered by 4-character grams (or exact substring for short text)
-/// present in `abs_norm`.
-fn unit_matches_body(unit_norm: &str, abs_norm: &str) -> bool {
-    if unit_norm.is_empty() || abs_norm.is_empty() {
-        return false;
-    }
-    let chars: Vec<char> = unit_norm.chars().collect();
-    if chars.len() < 4 {
-        return abs_norm.contains(unit_norm);
-    }
-    let total = chars.len() - 3;
-    let mut hits = 0usize;
-    let mut gram = String::with_capacity(16);
-    for w in chars.windows(4) {
-        gram.clear();
-        for &c in w {
-            gram.push(c);
-        }
-        if abs_norm.contains(&gram) {
-            hits += 1;
-        }
-    }
-    hits * 10 >= total * 6
+/// Where a rendered unit continues the abstract's text: `cursor` is how much of `abs_norm` the
+/// units claimed so far used up. The unit must begin at the cursor (the very start for the first
+/// unit, within a small gap of macro output for the next ones) and end inside the abstract, so a
+/// title before the abstract or a keywords line that repeats its words is never taken for it.
+/// Returns the new cursor.
+fn continue_body(unit_norm: &str, abs_norm: &str, cursor: usize, first: bool) -> Option<usize> {
+    const GAP_FIRST: usize = 2;
+    const GAP_NEXT: usize = 48;
+    let rest = abs_norm.get(cursor..)?;
+    let head_of = |n: usize| -> &str {
+        let end = unit_norm
+            .char_indices()
+            .nth(n)
+            .map_or(unit_norm.len(), |(i, _)| i);
+        &unit_norm[..end]
+    };
+    let gap = if first { GAP_FIRST } else { GAP_NEXT };
+    // a paragraph made mostly of macros renders text the source lacks (`\today`): the long head
+    // may fail where its first words still match
+    let (head, off) = [12, 6]
+        .into_iter()
+        .map(head_of)
+        .filter(|h| !h.is_empty())
+        .find_map(|h| rest.find(h).filter(|&o| o <= gap).map(|o| (h, o)))?;
+    let from = off + head.len();
+    let tail_start = unit_norm
+        .char_indices()
+        .rev()
+        .nth(11)
+        .map_or(0, |(i, _)| i)
+        .max(head.len());
+    let tail = &unit_norm[tail_start..];
+    let end = match (tail.is_empty(), rest.get(from..).and_then(|r| r.find(tail))) {
+        (false, Some(t)) if t <= unit_norm.len() * 2 + GAP_NEXT => from + t + tail.len(),
+        _ => from,
+    };
+    Some(cursor + end)
 }
 
 /// Count top-level body paragraphs inside a deferred environment's inner text (blank-line
@@ -535,12 +549,22 @@ impl LayoutStore {
             let claimed: Vec<usize> = if !self.pages.is_empty() {
                 let abs_norm = normalize_deferred_body_text(inner);
                 let mut run: Vec<usize> = Vec::new();
+                let mut cursor = 0usize;
                 for &idx in &cand_idxs {
-                    let u_norm = rendered_unit_text(&self.pages, self.units[idx].uid);
-                    if unit_matches_body(&u_norm, &abs_norm) {
-                        run.push(idx);
-                    } else if !run.is_empty() {
+                    // the abstract's text is used up: what follows (keywords, a list of
+                    // symbols) is not part of it, whatever words it repeats
+                    if abs_norm.len().saturating_sub(cursor) < 4 {
                         break;
+                    }
+                    let u_norm = rendered_unit_text(&self.pages, self.units[idx].uid);
+                    match continue_body(&u_norm, &abs_norm, cursor, run.is_empty()) {
+                        Some(next) => {
+                            run.push(idx);
+                            cursor = next;
+                        }
+                        // rows before the abstract (a title, the author) are skipped
+                        None if run.is_empty() => {}
+                        None => break,
                     }
                 }
                 run
@@ -970,6 +994,42 @@ mod install_tests {
             .map(|p| p.page)
             .collect();
         assert_eq!(pages, vec![1, 2]);
+    }
+
+    #[test]
+    fn abstract_text_is_matched_in_order_and_stops_when_used_up() {
+        let abs = "citytraffickeepsgrowingweuseageneticalgorithmandcheckitwithasensitivityanalysis";
+        let p1 = "citytrafficKeepsgrowing".to_lowercase();
+        let p2 = "weuseageneticalgorithmandcheckitwithasensitivityanalysis";
+        let c1 = continue_body(&p1, abs, 0, true).unwrap();
+        let c2 = continue_body(p2, abs, c1, false).unwrap();
+        assert_eq!(c2, abs.len());
+        // the keywords repeat words of the abstract, but its text is used up by then
+        assert_eq!(
+            continue_body(
+                "keywordsgeneticalgorithmsensitivityanalysis",
+                abs,
+                c1,
+                false
+            ),
+            None
+        );
+        // a title that the abstract repeats is not at its start
+        let abs = "westudytrafficflowoptimizationinlargecities";
+        assert_eq!(continue_body("trafficflowoptimization", abs, 0, true), None);
+        assert!(
+            continue_body("westudytrafficflowoptimizationinlargecities", abs, 0, true).is_some()
+        );
+        // macro output the source lacks (`\today`) leaves a gap, not an end
+        let abs = "model1usesagraphfirstparagraphendsherethenthesecondparagraph";
+        let c = continue_body("model1december302026usesagraph", abs, 0, true).unwrap();
+        assert!(continue_body(
+            "firstparagraphendsherethenthesecondparagraph",
+            abs,
+            c,
+            false
+        )
+        .is_some());
     }
 
     #[test]

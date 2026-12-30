@@ -20,7 +20,7 @@ WORK="$REPO_ROOT/build/texlive-installer"
 PACKAGES=(
   collection-latex collection-latexrecommended collection-luatex
   fontspec unicode-math lm lm-math tex-gyre tex-gyre-math
-  lipsum biber bibtex biblatex logreq xstring etoolbox
+  lipsum biber bibtex biblatex logreq xstring etoolbox environ
   pgf hyperref csquotes
   enumitem multirow ulem cancel wrapfig titlesec siunitx algorithms algorithmicx framed soul
   pgfplots circuitikz xecjk xypic gensymb regexpatch haranoaji luatexja ieeetran

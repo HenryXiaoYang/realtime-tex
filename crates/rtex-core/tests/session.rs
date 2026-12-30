@@ -2287,11 +2287,11 @@ fn deferred_abstract_with_title_before_it_goes_live() {
     )
     .unwrap();
     let main = "\\documentclass{titlefirst}\n\
-                \\title{A Distinct Paper Title}\n\
+                \\title{Traffic Flow Optimization}\n\
                 \\author{Alice Researcher}\n\
                 \\begin{document}\n\
                 \\begin{abstract}\n\
-                Summary paragraph describing the main theorem and results.\n\
+                We study traffic flow optimization in large cities with the main theorem.\n\
                 \\end{abstract}\n\
                 \\maketitle\n\n\
                 Body text.\n\\end{document}\n";
@@ -2355,13 +2355,13 @@ fn deferred_abstract_with_list_and_keywords_goes_live() {
     .unwrap();
     let main = "\\documentclass{kwcls}\n\\begin{document}\n\
                 \\begin{abstract}\n\
-                Opening summary sentence before the bullet points.\n\
+                Opening summary sentence on optimization and sensitivity before the bullet points.\n\
                 \\begin{itemize}\n\
                 \\item First contribution of the model.\n\
-                \\item Second contribution of the model.\n\
+                \\item Second contribution of the model, a sensitivity result.\n\
                 \\end{itemize}\n\
                 \\begin{keywords}\n\
-                optimization; sensitivity\n\
+                optimization; sensitivity; contribution\n\
                 \\end{keywords}\n\
                 \\end{abstract}\n\
                 \\maketitle\n\n\
