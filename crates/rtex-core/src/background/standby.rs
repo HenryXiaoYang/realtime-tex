@@ -83,13 +83,13 @@ impl WarmEngine {
     }
 
     /// Typeset the body: refresh the snapshot texts (same preamble), release the engine and
-    /// collect the pass like a fresh run (killed after `limit`).
+    /// collect the pass like a fresh run (killed when `stop` says so).
     pub fn run(
         mut self,
         project: &Path,
         files: &BTreeMap<String, String>,
         main: &str,
-        limit: Option<std::time::Duration>,
+        stop: Option<crate::capture::StopCheck>,
     ) -> Result<CaptureResult> {
         let t0 = std::time::Instant::now();
         let h = write_body_snapshot(project, files, main, &self.src_dir)?;
@@ -106,7 +106,7 @@ impl WarmEngine {
             stdin.flush().ok();
             drop(stdin);
         }
-        let (status, stdout) = crate::capture::wait_within(&mut self.child, limit)?;
+        let (status, stdout) = crate::capture::wait_or_stop(&mut self.child, stop)?;
         collect_capture(
             &self.out_dir,
             &self.jobname,

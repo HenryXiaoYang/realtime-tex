@@ -297,6 +297,9 @@ impl CaptureResult {
     }
 }
 
+/// Asked while a lualatex runs, with the time it has had: a reason stops it.
+pub type StopCheck<'a> = &'a dyn Fn(Duration) -> Option<String>;
+
 /// Run `lualatex '\RequirePackage{rtex-capture}\input{main}'` in `src_dir`, writing to `out_dir`.
 /// `instrumented=false` runs the same build without the capture package (clean reference).
 pub fn run_capture(
@@ -310,8 +313,7 @@ pub fn run_capture(
 }
 
 /// `run_capture` with extra unit environments (comma separated, `$RTEX_UNIT_ENVS`): theorem-like
-/// environments the capture should treat as units. A run that takes longer than `limit` is
-/// killed and fails.
+/// environments the capture should treat as units. A run that `stop` ends is killed and fails.
 pub fn run_capture_with(
     tl: &TexLive,
     src_dir: &Path,
@@ -319,7 +321,7 @@ pub fn run_capture_with(
     out_dir: &Path,
     instrumented: bool,
     unit_envs: &str,
-    limit: Option<Duration>,
+    stop: Option<StopCheck>,
 ) -> Result<CaptureResult> {
     let (mut cmd, jobname, out_dir) =
         capture_command(tl, src_dir, main, out_dir, instrumented, unit_envs)?;
@@ -334,7 +336,7 @@ pub fn run_capture_with(
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     let mut child = crate::texlive::spawn(&mut cmd).context("spawning lualatex")?;
-    let (status, stdout) = wait_within(&mut child, limit)?;
+    let (status, stdout) = wait_or_stop(&mut child, stop)?;
     collect_capture(
         &out_dir,
         &jobname,
@@ -345,10 +347,11 @@ pub fn run_capture_with(
     )
 }
 
-/// Wait for a pass's lualatex, reading its stdout (a full pipe would block it). After `limit`
-/// it is killed and the pass fails: a document can loop forever (`\directlua{while true do
-/// end}`), and nothing else stops a pass.
-pub fn wait_within(child: &mut Child, limit: Option<Duration>) -> Result<(ExitStatus, Vec<u8>)> {
+/// Wait for a pass's lualatex, reading its stdout (a full pipe would block it). It is killed and
+/// the pass fails once `stop` gives a reason: a document can loop forever (`\directlua{while
+/// true do end}`), and nothing else stops a pass.
+pub fn wait_or_stop(child: &mut Child, stop: Option<StopCheck>) -> Result<(ExitStatus, Vec<u8>)> {
+    let started = Instant::now();
     let mut so = child
         .stdout
         .take()
@@ -361,20 +364,15 @@ pub fn wait_within(child: &mut Child, limit: Option<Duration>) -> Result<(ExitSt
         tx.send(b).ok();
     });
     // stdout closes when lualatex exits
-    let stdout = match limit {
-        None => rx.recv().unwrap_or_default(),
-        Some(limit) => match rx.recv_timeout(limit) {
-            Ok(b) => b,
-            Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                bail!(
-                    "lualatex was stopped after {} s, the time limit of a pass (does the document \
-                     loop forever?)",
-                    limit.as_secs_f64()
-                );
-            }
-        },
+    let stdout = loop {
+        if let Ok(b) = rx.recv_timeout(Duration::from_millis(50)) {
+            break b;
+        }
+        if let Some(why) = stop.and_then(|stop| stop(started.elapsed())) {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("lualatex was stopped: {why}");
+        }
     };
     Ok((child.wait().context("waiting for lualatex")?, stdout))
 }

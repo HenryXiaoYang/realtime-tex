@@ -33,7 +33,7 @@ pub(super) fn run_export(s: &Shared, job: u64, out: PathBuf) {
         s.cfg.bib_tool,
         false,
         "",
-        Some(s.cfg.pass_timeout),
+        Some(&|ran| stop_reason(s, ran)),
     ) {
         Ok(o) => {
             let diags = parse_log(&o.capture.log);

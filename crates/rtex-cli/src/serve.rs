@@ -71,6 +71,14 @@ pub fn run(
             let _ = out.flush();
         }
     });
+    let done = run_commands(&session, &tx);
+    // a TeX run still under way would go on without us
+    session.close();
+    done
+}
+
+/// Runs the commands on stdin until `quit` or its end.
+fn run_commands(session: &Session, tx: &std::sync::mpsc::Sender<String>) -> Result<()> {
     let stdin = std::io::stdin();
     for line in stdin.lock().lines() {
         let line = line?;
@@ -90,7 +98,7 @@ pub fn run(
         };
         let cmd = v.get("cmd").and_then(|c| c.as_str()).unwrap_or("");
         let reply = match cmd {
-            "edit" => edit_command(&session, &v),
+            "edit" => edit_command(session, &v),
             "set_document" => {
                 let path = v
                     .get("path")

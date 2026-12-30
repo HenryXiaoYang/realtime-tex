@@ -38,6 +38,10 @@
 
 ### Fixed
 
+- A LaTeX run that loops (`\def\x{\x}\x`) held up every later edit for five minutes. Once its text
+  has been edited, a run that takes far longer than the last one is stopped and the new text is
+  compiled. Closing a session, or ending `rtex serve`, stops the run too; it stayed behind at full
+  CPU load (#89).
 - Typing a command at the end of a formula or list item, before its argument was there (`\frac`
   before `\end{equation}`), could stop the live engine. It now gives a TeX error and live editing
   goes on.

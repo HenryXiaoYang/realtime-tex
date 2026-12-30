@@ -54,7 +54,7 @@ pub struct Session {
     events: Receiver<Event>,
     /// Events taken out by a poll but handed back (C ABI returns one event per call).
     requeued: Mutex<std::collections::VecDeque<Event>>,
-    threads: Vec<std::thread::JoinHandle<()>>,
+    threads: Mutex<Vec<std::thread::JoinHandle<()>>>,
 }
 
 impl Session {
@@ -149,6 +149,7 @@ impl Session {
             convergence: Mutex::new(None),
             standby: Mutex::new(None),
             last_pass_dir: Mutex::new(None),
+            pass_patience: Mutex::new(FIRST_PASS_PATIENCE),
             biber_ran_on: Mutex::new(None),
             pic_index: Mutex::new(None),
             pic_scan: Mutex::new(None),
@@ -177,7 +178,7 @@ impl Session {
             shared,
             events: rx,
             requeued: Mutex::new(std::collections::VecDeque::new()),
-            threads,
+            threads: Mutex::new(threads),
         })
     }
 
@@ -321,21 +322,24 @@ impl Session {
         }
     }
 
-    pub fn close(mut self) {
+    /// Ends the session and waits until its TeX processes are gone.
+    pub fn close(&self) {
+        self.shut_down();
+        for t in self.threads.lock().drain(..) {
+            let _ = t.join();
+        }
+    }
+
+    fn shut_down(&self) {
         self.shared.shutdown.store(true, Ordering::SeqCst);
         self.shared.pending_signal.0.send(()).ok();
         self.shared.bg_signal.0.send(BgCmd::Quit).ok();
-        for t in self.threads.drain(..) {
-            let _ = t.join();
-        }
     }
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
-        self.shared.shutdown.store(true, Ordering::SeqCst);
-        self.shared.pending_signal.0.send(()).ok();
-        self.shared.bg_signal.0.send(BgCmd::Quit).ok();
+        self.shut_down();
     }
 }
 
