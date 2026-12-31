@@ -51,7 +51,9 @@ arrives, it replaces everything.
 ## Units: what gets re-typeset
 
 rtex splits each source file into *spans*: stretches of text between blank lines, plus
-environments and headings. An environment that nothing closes (its `\end` is not typed yet) is
+environments and headings. An environment made to go around whole sections (`multicols`, `spacing`,
+`CJK*`) is not one span: its `\begin` and `\end` are, and what is between them is split like the
+rest of the file. An environment that nothing closes (its `\end` is not typed yet) is
 one span up to the next blank line, so the units after it stay live. Each span corresponds to
 one *unit* that LuaLaTeX typesets as a whole:
 
@@ -68,9 +70,9 @@ figure's image and caption lines. Rows are what gets placed on the page.
 
 Every background pass is a normal LuaLaTeX run with one extra package loaded (`rtex-capture`).
 The package does not change the output; CI checks that the PDF is identical with and without
+it. Only the compression differs: a preview's is fast, an exported PDF's is as the document sets
 it. While the document is typeset, it records, for every unit:
 
-it. Only the compression differs: a preview's is fast, an exported PDF's is as the document sets
 - **The context**: the state the unit is typeset in. That is the paragraph parameters
   (`\hsize`, `\parindent`, `\baselineskip`, tolerance and friends), the font, the colour, the
   LaTeX counters (section, equation, figure, footnote, …), the `\the<counter>` formats, and the

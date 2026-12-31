@@ -155,14 +155,25 @@ local function install_context(id, ctx)
       after[#after + 1] = "\\expandafter\\global\\expandafter\\let\\csname " .. k .. "\\endcsname" .. base .. " "
     end
   end
+  for k, v in pairs(ctx.measures or {}) do
+    -- (lists count their depth globally)
+    if k == "@listdepth" then
+      extra[#extra + 1] = format("\\global\\@listdepth=%d ", v)
+      after[#after + 1] = "\\global\\@listdepth\\z@ "
+    else
+      extra[#extra + 1] = format("\\%s=%dsp ", k, v)
+    end
+  end
   ctx.after_group = table.concat(after)
   extra[#extra + 1] = ctx.nobreak and "\\@nobreaktrue " or "\\@nobreakfalse "
   extra[#extra + 1] = ctx.afterindent and "\\@afterindenttrue " or "\\@afterindentfalse "
   extra[#extra + 1] = ctx.noskipsec and "\\@noskipsectrue " or "\\@noskipsecfalse "
   local ep = ctx.everypar or ""
   if ep ~= "" then extra[#extra + 1] = "\\everypar{" .. ep .. "}" end
-  -- lines of different widths (text beside a wrapfig figure); Lua cannot set \parshape
-  if kind == "par" and ctx.parshape and #ctx.parshape > 0 then
+  -- lines of different widths (text beside a wrapfig figure) or the one shape of a list's
+  -- paragraphs; Lua cannot set \parshape
+  local shape = ctx.parshape and #ctx.parshape or 0
+  if shape == 1 or (shape > 1 and kind == "par") then
     local lines = {}
     for i, l in ipairs(ctx.parshape) do lines[i] = format("%dsp %dsp", l[1], l[2]) end
     extra[#extra + 1] = format("\\parshape %d %s ", #lines, table.concat(lines, " "))

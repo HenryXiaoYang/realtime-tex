@@ -264,6 +264,9 @@ fn windowed_resegmentation_matches_full_pass() {
         if i % 11 == 0 {
             body.push_str("\\begin{itemize}\n\\item a\n\n\\item b\n\\end{itemize}\n\n");
         }
+        if i % 13 == 0 {
+            body.push_str("\\end{multicols}\n\n\\begin{multicols}{2}\n");
+        }
         body.push_str(&format!(
             "Paragraph {i} with some words\nand a second line.\n\n"
         ));
@@ -724,4 +727,56 @@ fn container_environments_segment_their_headings_and_paragraphs() {
             ("\\end{appendices}".into(), SpanKind::Env),
         ]
     );
+}
+
+fn units_of(body: &str) -> Vec<&str> {
+    let units = segment(body, &SegmentRules::default()).into_iter();
+    units.map(|(range, _)| body[range].trim()).collect()
+}
+
+#[test]
+fn a_containers_arguments_are_in_the_span_of_its_begin() {
+    for (begin, end) in [
+        ("\\begin{spacing}{1.5}", "\\end{spacing}"),
+        (
+            "\\begin{multicols}{2}[\\section{Notes}][5cm]",
+            "\\end{multicols}",
+        ),
+        ("\\begin{multicols*} {3}% three", "\\end{multicols*}"),
+        ("\\begin{CJK*}{UTF8}{gbsn}", "\\end{CJK*}"),
+        ("\\begin{adjustwidth}{-1cm}{}", "\\end{adjustwidth}"),
+        ("\\begin{linenumbers}[1]", "\\end{linenumbers}"),
+    ] {
+        let body = format!("A.\n\n{begin}\nB.\n\n\\section{{C}}\nD.\n{end}\n\nE.\n");
+        let units = ["A.", begin, "B.", "\\section{C}", "D.", end, "E."];
+        assert_eq!(units_of(&body), units);
+    }
+    // text on the line of the \begin, one container in the other
+    let body = "\\begin{landscape}\\begin{spacing}{2} A.\n\nB.\\end{spacing}\n\\end{landscape}\n";
+    let units = [
+        "\\begin{landscape}",
+        "\\begin{spacing}{2}",
+        "A.",
+        "B.",
+        "\\end{spacing}",
+        "\\end{landscape}",
+    ];
+    assert_eq!(units_of(body), units);
+}
+
+#[test]
+fn some_containers_are_ordinary_environments() {
+    for whole in [
+        // words of a paragraph
+        "A \\begin{CJK}{UTF8}{gbsn}b\\end{CJK} c.",
+        "\\begin{CJK}{UTF8}{gbsn}b\\end{CJK} c.",
+        "A\n\\begin{otherlanguage*}{german}\nb\n\\end{otherlanguage*}\nc.",
+        // the arguments go on below
+        "\\begin{multicols}{2}[\n\\section{A}]\nB.\n\nC.\n\\end{multicols}",
+        "\\begin{spacing}\n{2}\nB.\n\nC.\n\\end{spacing}",
+        // in another environment
+        "\\begin{quote}\n\\begin{spacing}{2}\nB.\n\nC.\n\\end{spacing}\n\\end{quote}",
+    ] {
+        assert_eq!(units_of(whole), [whole]);
+    }
 }

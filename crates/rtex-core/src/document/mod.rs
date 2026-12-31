@@ -2,6 +2,7 @@
 
 mod align;
 mod buffer;
+mod containers;
 mod inputs;
 mod lex;
 mod segment;
@@ -95,14 +96,13 @@ pub const BLOCK_ENVS: &[&str] = &[
     "table",
     "table*",
     "tabbing",
-    // amsthm, verbatim material, setspace
+    // amsthm, verbatim material
     "proof",
     "verbatim",
     "verbatim*",
     "lstlisting",
     "Verbatim",
     "alltt",
-    "spacing",
     // manual bibliography: its \section* heading and \bibitem list are one unit
     "thebibliography",
     // IEEEtran's index terms and its description list (nomenclature)
@@ -113,10 +113,6 @@ pub const BLOCK_ENVS: &[&str] = &[
     "circuitikz",
     "pgfpicture",
 ];
-
-/// Document-structure wrapper environments whose body contains top-level headings and paragraphs
-/// (captured individually at outer depth rather than as one opaque environment unit).
-pub const CONTAINER_ENVS: &[&str] = &["appendices", "subappendices"];
 
 const HEADING_CMDS: &[&str] = &[
     "\\chapter",

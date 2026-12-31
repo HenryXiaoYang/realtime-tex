@@ -15,20 +15,11 @@
 % pdfpages, watermarks) that \ShipoutBox lacks in shipout/before; the page attributes are
 % taken here (pdflscape's /Rotate).
 \AddToHook{shipout/before}{\directlua{rtex_capture.page_attr("\luaescapestring{\the\pdfvariable pageattr}")}}
-\def\rtex@outbegin{\directlua{rtex_capture.output_begin()}}
-\def\rtex@outend{\directlua{rtex_capture.output_end()}}
+\AddToHook{cmd/@afterheading/before}{\directlua{rtex_capture.afterheading()}}
+\AddToHook{enddocument/afterlastpage}{\directlua{rtex_capture.finish()}}
 % A pass's PDF is a preview and is soon replaced. LuaTeX compresses a PNG with a colour chunk
 % (gAMA, cHRM) again, which takes seconds per figure at its default level 9.
 \AddToHook{begindocument/end}{\ifnum\pdfvariable compresslevel>1 \pdfvariable compresslevel=1 \fi}
-\AddToHook{cmd/@outputpage/before}{\rtex@outbegin}
-\AddToHook{cmd/@outputpage/after}{\rtex@outend}
-% the whole output routine, as packages left it: the primitive's, because REVTeX (ltxgrid) makes
-% \output a token register that not all of its output routine goes through
-\directlua{tex.enableprimitives("rtex@prim@", {"output"})}
-\AddToHook{begindocument/end}{\rtex@prim@output
-  \expandafter{\expandafter\rtex@outbegin\the\rtex@prim@output\rtex@outend}}
-\AddToHook{cmd/@afterheading/before}{\directlua{rtex_capture.afterheading()}}
-\AddToHook{enddocument/afterlastpage}{\directlua{rtex_capture.finish()}}
 % Unit boundaries: block environments and sectioning commands. Extra block environments
 % (theorem-like) come from $RTEX_UNIT_ENVS, comma separated.
 \directlua{

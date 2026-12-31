@@ -60,6 +60,9 @@
 - Edits that needlessly waited for the full compile are live:
   - theorems, lists and environments that a class or package in the project defines, and the contents
     of `appendices` (#87);
+  - text in an environment around whole sections (`spacing`, `multicols`, `CJK*`, `landscape`, …),
+    which was one unit however long it was. Its paragraphs, headings and lists are now units of
+    their own, with their own places on the pages (#92);
   - an abstract that the class stores and `\maketitle` prints (`mcmthesis`), with the body it has
     in the source (#87);
   - text after an environment that an argument only stores
@@ -116,6 +119,8 @@
   figure open, which on Windows blocked deleting or replacing the file.
 - An image used again after another one took over that one's entry in `images_info`: with
   `a`, `b`, `a` on a page the preview drew `a` in the place of `b`.
+- A full page of `multicols` was a single entry in the display list's `lines`. Each line of each
+  column is now its own (#92).
 - `rtex export` exits 1 when it writes no PDF or the document has LaTeX errors or does not
   converge; without `--check` it always exited 0. It still writes the PDF when there is one.
 - An export of a document so broken that LaTeX makes no PDF wrote the PDF of the export before it,
