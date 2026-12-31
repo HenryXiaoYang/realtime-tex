@@ -54,6 +54,12 @@ P15 A framed environment (framed package) around a paragraph of text that is lon
 P16 Two columns from multicol with a paragraph long enough to fill a few lines in each of the two columns, repeated: text text text text text text text text text text text text text text text text text text text text text text text text.
 \end{multicols}
 
+\begin{quote}
+\begin{multicols}{2}
+P16b Two columns inside another environment, which is one unit: multicol splits its lines in its own output routine, so the rows on the page are not the rows of a live compile of the text.
+\end{multicols}
+\end{quote}
+
 \begin{sloppypar}
 P17 A sloppypar environment with a paragraph that would otherwise be hard to break: supercalifragilisticexpialidocious antidisestablishmentarianism pneumonoultramicroscopicsilicovolcanoconiosis floccinaucinihilipilification.
 \end{sloppypar}

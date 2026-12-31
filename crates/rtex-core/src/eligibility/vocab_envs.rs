@@ -53,6 +53,7 @@ pub(super) const INNER_ENVS: &[&str] = &[
     "bfseries",
     "itshape",
     "sloppypar",
+    "spacing",
 ];
 
 pub(super) const AMSMATH_INNER_ENVS: &[&str] = &[

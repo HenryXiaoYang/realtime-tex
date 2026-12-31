@@ -141,6 +141,10 @@ pub struct CapturedUnit {
     pub glues: BTreeMap<String, Vec<f64>>,
     #[serde(default)]
     pub parshape: Option<serde_json::Value>,
+    /// LaTeX's measures of the text around it (`linewidth`, `@listdepth`) that are not the
+    /// document's, in multicols for example.
+    #[serde(default)]
+    pub measures: BTreeMap<String, i64>,
     /// Absolute counter values at unit begin (filled by `CaptureJson::finalize`).
     #[serde(skip)]
     pub abs_counters: BTreeMap<String, i64>,

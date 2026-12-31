@@ -16,6 +16,7 @@ This page lists what falls on which side. [how-it-works.md](how-it-works.md) exp
 | Inline math and display math: `\[…\]`, `equation`, `align`, `gather`, `multline`, with `\label`, `\tag` and equation numbers | |
 | `\ref`, `\eqref`, `\pageref`, `\autoref`, `\cite` (plain, natbib and biblatex) | Numbers come from the last background pass. A new label shows its number after the next pass. |
 | Lists (`itemize`, `enumerate`, `description`, enumitem labels), `quote`, `quotation`, `verse`, `center`, `abstract`, theorems and `proof`, `verbatim`, `lstlisting`, IEEEtran's `IEEEkeywords` and `IEEEdescription` | Each environment is one unit. |
+| Everything in an environment around whole sections: `spacing` and the other setspace environments, `multicols`, `CJK` and `CJK*`, `otherlanguage`, `landscape`, `sloppypar`, `adjustwidth`, `linenumbers`, `appendices` | Its paragraphs, headings and lists are units of their own, as outside it. The `\begin` with all its arguments must be on one line, else the environment is one unit. The first paragraph or heading in `adjustwidth` waits, and so does the heading in the `[…]` of `multicols`. |
 | Figures and tables: `\includegraphics`, `tabular`, `tabularx`, `booktabs`, `multirow`, `\rowcolor`, `subfigure`, `\caption` | Updated where the float currently is. If it should move, it moves after the next pass. |
 | Headings (`\chapter`, `\section`, …) | The table of contents and running heads follow after the next pass. |
 | Footnotes | The mark updates live. The footnote text at the bottom of the page follows after the next pass. |
@@ -41,7 +42,7 @@ once it compiles without an error.
 |---|---|
 | The preamble (packages, settings, macro definitions) | The live engine restarts with the new preamble (about 1–2 s). |
 | `\tableofcontents`, `\listoffigures`, `\printbibliography`, `\printindex` | Generated from the auxiliary files. |
-| `wrapfigure`, multicolumn text, a figure or table inside another environment (a `proof`, a list) | Placed by the page builder, not by the paragraph. |
+| `wrapfigure`, `multicols` inside another environment (a `quote`, a list), a figure or table inside another environment (a `proof`, a list) | Placed by the page builder, not by the paragraph. |
 | The paragraph right after a `wrapfigure`, and headings, lists, theorems or new paragraphs beside the figure | That paragraph's first line holds the figure, and rtex replays the short lines beside it for the plain paragraphs of the last layout only: those are live. |
 | A paragraph with a float in it (no blank line before `\begin{figure}`), the text after the float included | The float leaves the paragraph and the text on both sides of it is one paragraph. With a blank line before and after the float, all three are live. |
 | Setup lines on their own between paragraphs (`\newcommand`, `\setlength`, `\definecolor`, `\lstset`, …) | rtex loads them with the preamble, so macros defined there work live everywhere. Editing them is like editing the preamble: the live engine restarts. |

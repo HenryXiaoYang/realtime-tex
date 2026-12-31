@@ -1,7 +1,8 @@
 //! Segmentation: a file's text into spans (preamble, units, the rest), and the source the live engine typesets for one span.
 
+use super::containers::{arguments, ends_inline, is_container, is_inline};
 use super::lex::*;
-use super::{FileBuf, SegmentRules, Span, SpanKind, BLOCK_ENVS, CONTAINER_ENVS, HEADING_CMDS};
+use super::{FileBuf, SegmentRules, Span, SpanKind, BLOCK_ENVS, HEADING_CMDS};
 use crate::piccache::PICTURE_ENVS;
 use std::ops::Range;
 
@@ -19,8 +20,7 @@ enum EnvCommand<'a> {
     End(&'a str),
     /// The group around the innermost open environment closed.
     Drop,
-    /// A transparent container environment (`\begin{appendices}` / `\end{appendices}`) at outer
-    /// depth: stands as its own span without wrapping the headings and paragraphs inside it.
+    /// The `\begin` or `\end` of a container at outer depth: a span of its own.
     Boundary,
 }
 
@@ -28,11 +28,13 @@ enum EnvCommand<'a> {
 /// `\begin`.
 type EnvEntry<'a> = (&'a str, bool, usize);
 
-/// Scan a logical line until the next outer heading or the physical line ending.
+/// Scan a logical line until the next outer heading, the next container's `\begin` or `\end`, or
+/// the physical line ending. `in_paragraph` tells whether text before the line is its paragraph's.
 fn scan_line<'a>(
     line: &'a str,
     env_stack: &[EnvEntry],
     mut depth: usize,
+    in_paragraph: &dyn Fn() -> bool,
 ) -> (usize, usize, Vec<EnvCommand<'a>>) {
     let mut commands = Vec::new();
     if !line.bytes().any(|b| matches!(b, b'\\' | b'{' | b'}')) {
@@ -96,13 +98,24 @@ fn scan_line<'a>(
                     if let Some((name, after)) =
                         tail.strip_prefix('{').and_then(|arg| arg.split_once('}'))
                     {
-                        if depth == 0 && envs.is_empty() && CONTAINER_ENVS.contains(&name) {
+                        let outer = depth == 0 && envs.is_empty() && is_container(name);
+                        let args = match word {
+                            _ if !outer => None,
+                            "end" => Some(0),
+                            _ => arguments(name, after),
+                        };
+                        let body = args.map(|len| &after[len..]).filter(|body| {
+                            let words = || cursor > trimmed_start || in_paragraph();
+                            let alone = strip_comment(body).trim().is_empty();
+                            word == "end" || !is_inline(name) || (alone && !words())
+                        });
+                        if let Some(body) = body {
                             if cursor > trimmed_start {
                                 return (cursor, depth, commands);
                             }
                             commands.push(EnvCommand::Boundary);
-                            cursor = line.len() - after.len();
-                            if !strip_comment(after).trim().is_empty() {
+                            cursor = line.len() - body.len();
+                            if !strip_comment(body).trim().is_empty() {
                                 return (cursor, depth, commands);
                             }
                             continue;
@@ -252,7 +265,16 @@ pub(super) fn segment_body(
             group_depth = 0;
         }
         let outer = group_depth == 0 && env_stack.is_empty();
-        let (cut, depth, commands) = scan_line(remaining, &env_stack, group_depth);
+        // text before `at` in the open span (or from `start` on) that is no setup statement
+        let has_text = |start: usize, at: usize| {
+            let paragraph_open =
+                env_stack.is_empty() && !split_pending && cur_kind == SpanKind::Body;
+            let from = cur_start.filter(|_| paragraph_open).unwrap_or(start);
+            crate::eligibility::has_content(&body[from..at])
+        };
+        let (cut, depth, commands) = scan_line(remaining, &env_stack, group_depth, &|| {
+            has_text(lstart, lstart)
+        });
         group_depth = depth;
         let (line, rest) = remaining.split_at(cut);
         remaining = rest;
@@ -274,18 +296,7 @@ pub(super) fn segment_body(
         // of its own); the same rule as eligibility/shape.rs (content_start before the \begin)
         let inline_picture = begins()
             .find(|&(_, name)| PICTURE_ENVS.contains(&name))
-            .is_some_and(|(pos, _)| {
-                let paragraph_open = env_stack.is_empty()
-                    && !split_pending
-                    && cur_kind == SpanKind::Body
-                    && cur_start.is_some();
-                let before = if paragraph_open {
-                    cur_start.unwrap()
-                } else {
-                    start
-                };
-                crate::eligibility::has_content(&body[before..start + pos])
-            });
+            .is_some_and(|(pos, _)| has_text(start, start + pos));
         if outer || heading_open {
             if trimmed.is_empty() {
                 if title_pending || heading_open {
@@ -399,18 +410,21 @@ impl FileBuf {
 }
 
 /// The source the fast path typesets for a span: its text without the trailing newline, plus
-/// `\n{}` when the span ends a file read with `\input` without a final blank line. At that
-/// point TeX produces a second end-of-line space (the parent's `\input` line), and `\par`
-/// removes only the last glue, so the paragraph keeps one trailing space; `{}` on a new line
-/// reproduces that space token exactly (same space factor), and nothing else. A span that ends
-/// with a block environment (a float, a list, a theorem) gets no `{}`: TeX is in vertical mode
-/// there and drops the space, and the unit must end with the environment's `\end` to be
-/// classified as that environment (`eligibility::unit_shape`).
+/// `\n{}` when the span ends a file read with `\input`, or is followed by the `\end` of a `CJK*`
+/// or `otherlanguage`, without a blank line. At that point TeX produces a second end-of-line
+/// space (the one of the `\input` or `\end` line), and `\par` removes only the last glue, so the
+/// paragraph keeps one trailing space; `{}` on a new line reproduces that space token exactly
+/// (same space factor), and nothing else. A span that ends with a block environment (a float, a
+/// list, a theorem) gets no `{}`: TeX is in vertical mode there and drops the space, and the unit
+/// must end with the environment's `\end` to be classified as that environment
+/// (`eligibility::unit_shape`).
 pub fn fast_source(fb: &FileBuf, span: &Span, file_is_inputted: bool) -> String {
     let text = fb.text[span.range.clone()].trim_end_matches('\n');
     let mut src = text.to_string();
-    if file_is_inputted && span.kind != SpanKind::Trailer && !text.trim().is_empty() {
-        let rest = &fb.text[span.range.end..];
+    let rest = &fb.text[span.range.end..];
+    if span.kind == SpanKind::Body && src.len() < span.range.len() && ends_inline(rest) {
+        src.push_str("\n{}");
+    } else if file_is_inputted && span.kind != SpanKind::Trailer && !text.trim().is_empty() {
         let own = &fb.text[span.range.clone()];
         let own_tail = &own[own.trim_end().len()..];
         let ends_file = rest.trim().is_empty()

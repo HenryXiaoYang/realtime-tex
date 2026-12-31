@@ -133,8 +133,14 @@ impl EngineUnit {
     pub fn context_json(&self) -> serde_json::Value {
         let c = &self.captured;
         let (ints, dims, glues, parshape) = match &self.first_para {
-            Some(p) if c.kind == "par" => (&p.ints, &p.dims, &p.glues, &p.parshape),
-            _ => (&c.ints, &c.dims, &c.glues, &c.parshape),
+            Some(p) if c.kind == "par" => {
+                let of_list = c
+                    .parshape
+                    .as_ref()
+                    .filter(|s| s.as_array().is_some_and(|l| l.len() == 1));
+                (&p.ints, &p.dims, &p.glues, p.parshape.as_ref().or(of_list))
+            }
+            _ => (&c.ints, &c.dims, &c.glues, c.parshape.as_ref()),
         };
         let (nfss, color) = match self.first_para.as_ref().and_then(|p| p.begin.as_ref()) {
             Some(b) if c.kind == "par" => (b.nfss.clone(), b.color.clone()),
@@ -143,6 +149,7 @@ impl EngineUnit {
         serde_json::json!({
             "kind": c.kind, "name": c.name,
             "ints": ints, "dims": dims, "glues": glues, "parshape": parshape,
+            "measures": c.measures,
             "everypar": c.everypar, "nobreak": c.nobreak, "afterindent": c.afterindent, "noskipsec": c.noskipsec,
             "counters": c.abs_counters, "thefmt": c.abs_thefmt, "macros": c.abs_macros,
             "begin": { "nfss": nfss, "color": color },
@@ -164,7 +171,9 @@ pub fn snapshot_spans_of(
             let (a, b) = fb.line_range(sp);
             let text = &fb.text[sp.range.clone()];
             let (shape, background_only) =
-                if matches!(sp.kind, SpanKind::Preamble | SpanKind::Trailer) {
+                if matches!(sp.kind, SpanKind::Preamble | SpanKind::Trailer)
+                    || fb.is_container_mark(sp)
+                {
                     (None, true)
                 } else {
                     let (shape, reasons) = crate::eligibility::classify_source(text, policy);

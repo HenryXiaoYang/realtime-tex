@@ -2,7 +2,10 @@
 //! the capture package leaves the PDF unchanged, bibliographies converge, degraded pages carry a
 //! PDF fallback. Skipped without lualatex.
 
+mod common;
+
 use rtex_core::background::{run_pass, BibTool};
+use rtex_core::capture::run_capture;
 use rtex_core::fixtures::{generate, FontSet, Variant};
 use rtex_core::session::CompileStatus;
 use rtex_core::texlive::TexLive;
@@ -308,6 +311,9 @@ fn capture_package_does_not_change_output() {
     let Some((tl, root, project)) = setup("t3", 2, Variant::Mixed) else {
         return;
     };
+    let main = std::fs::read_to_string(project.join("main.tex")).unwrap();
+    let main = common::compressed_as_preview(&main);
+    std::fs::write(project.join("main.tex"), main).unwrap();
     let inst = run_pass(
         &tl,
         &project,
@@ -330,11 +336,36 @@ fn capture_package_does_not_change_output() {
     .unwrap();
     assert!(inst.aux_stable && clean.aux_stable);
     assert!(inst.bib_ran, "mixed fixture cites, biber must run");
-    assert_eq!(
-        std::fs::read(&inst.capture.pdf).unwrap(),
-        std::fs::read(&clean.capture.pdf).unwrap(),
+    assert!(
+        rtex_verify_compare(&inst.capture.pdf, &clean.capture.pdf),
         "instrumented and clean PDFs differ"
     );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// LuaTeX compresses some PNGs again, slowly at the default level: a preview is not worth it.
+#[test]
+fn only_previews_are_compressed_fast() {
+    let Some((tl, root, _)) = setup("compression", 1, Variant::Pure) else {
+        return;
+    };
+    let level = |setting: &str, instrumented| {
+        let main = format!(
+            "\\documentclass{{article}}\n{setting}\n\\begin{{document}}\nText.\n\
+             \\typeout{{level=\\the\\pdfvariable compresslevel.}}\n\\end{{document}}\n"
+        );
+        let project = root.join("compression");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("main.tex"), main).unwrap();
+        let out = root.join("out");
+        let run = run_capture(&tl, &project, "main.tex", &out, instrumented).unwrap();
+        let log = std::fs::read_to_string(run.log).unwrap();
+        let level = log.split_once("level=").unwrap().1;
+        level.split_once('.').unwrap().0.to_string()
+    };
+    assert_eq!(level("", false), "9");
+    assert_eq!(level("", true), "1");
+    assert_eq!(level("\\pdfvariable compresslevel=0", true), "0");
     let _ = std::fs::remove_dir_all(&root);
 }
 

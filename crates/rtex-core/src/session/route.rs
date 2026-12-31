@@ -307,16 +307,19 @@ impl Session {
                 && everypar_allowed(&eu.captured.everypar);
             ok.then_some(eu)
         };
-        // the context: the nearest paragraph unit before (after when there is none)
+        // the context: the nearest paragraph unit before (after when there is none) in the same
+        // container, which has its own line spacing or width
         let ctx_before = fb.spans[..idx]
             .iter()
             .enumerate()
             .rev()
+            .take_while(|(_, sp)| !fb.is_container_mark(sp))
             .find_map(|(i, sp)| usable(sp).map(|eu| (i, sp.id, eu)));
         let (between, parent, eu, ctx_after) = match ctx_before {
             Some((i, id, eu)) => (i + 1..idx, id, eu, false),
             None => fb.spans[idx + 1..]
                 .iter()
+                .take_while(|sp| !fb.is_container_mark(sp))
                 .find_map(|sp| usable(sp).map(|eu| (0..idx, sp.id, eu, true)))
                 .ok_or(Reason::NoContext)?,
         };

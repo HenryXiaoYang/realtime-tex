@@ -95,10 +95,10 @@ entries, and the bibliography. The rest are excluded by design:
   `--permissive`. In a session's default probe mode they can go live, and their pages are drawn
   from the PDF.
 
-**Probe mode** is checked separately. `fixtures/research/permissive` has 29 units built from
-commands outside the allow-list. With the allow-list switched off, 28 are compiled live and
-compared. 27 are identical. The one that differs is the `multicols` paragraph: multicol splits
-its lines into columns in its own output routine. The comparison catches it. CI requires exactly
+**Probe mode** is checked separately. `fixtures/research/permissive` has 30 units built from
+commands outside the allow-list. With the allow-list switched off, 29 are compiled live and
+compared. 28 are identical. The one that differs is a `quote` with `multicols` in it: multicol
+splits its lines into columns in its own output routine. The comparison catches it. CI requires exactly
 that one, so a construct the comparison stops catching fails the build. The `\marginpar`
 paragraph is identical: its note is placed by the page builder, and a live result reports it
 like footnote text, so the note follows after the next pass.

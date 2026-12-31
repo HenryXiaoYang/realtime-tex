@@ -26,7 +26,7 @@ C.INT_PARAMS, C.DIM_PARAMS, C.GLUE_PARAMS = INT_PARAMS, DIM_PARAMS, GLUE_PARAMS
 -- environments) come from $RTEX_UNIT_ENVS.
 C.BLOCK_ENVS = { "itemize", "enumerate", "description", "quote", "quotation", "verse", "center",
   "flushleft", "flushright", "figure", "figure*", "table", "table*", "abstract", "tabbing",
-  "proof", "verbatim", "verbatim*", "lstlisting", "Verbatim", "alltt", "spacing", "thebibliography",
+  "proof", "verbatim", "verbatim*", "lstlisting", "Verbatim", "alltt", "thebibliography",
   "IEEEkeywords", "IEEEdescription", "tikzpicture", "circuitikz", "pgfpicture" }
 C.HEADINGS = { "part", "chapter", "section", "subsection", "subsubsection", "paragraph", "subparagraph" }
 local TWO_PAR_HEADINGS = { part = true, chapter = true }
@@ -204,6 +204,20 @@ local function nfss()
            shape = macro("f@shape"), size = macro("f@size"), baselineskip = macro("f@baselineskip") }
 end
 
+-- LaTeX's own measures of the text around a unit, where they are not the document's (inside
+-- multicols, landscape, a list): lists and \includegraphics take their widths from them.
+local MEASURES = { linewidth = tex.getdimen, columnwidth = tex.getdimen, ["@totalleftmargin"] = tex.getdimen,
+  ["@listdepth"] = tex.getcount }
+local document_measures = {}
+local function measures()
+  local changed
+  for name, get in pairs(MEASURES) do
+    local v = get(name)
+    if v ~= document_measures[name] then changed = changed or {}; changed[name] = v end
+  end
+  return changed
+end
+
 function C.setup(opts)
   -- LuaTeX quotes a job name that has spaces ("my file"); the files rtex reads have none
   C.jobname = (opts.jobname:gsub('"', ''))
@@ -212,7 +226,8 @@ function C.setup(opts)
   C.attr_unit = luatexbase.new_attribute("rtex_unit")
   luatexbase.add_to_callback("pre_linebreak_filter", C.pre_linebreak, "rtex-capture")
   luatexbase.add_to_callback("post_linebreak_filter", C.post_linebreak, "rtex-capture")
-  luatexbase.add_to_callback("buildpage_filter", C.inserts, "rtex-capture")
+  luatexbase.add_to_callback("buildpage_filter", C.build_page, "rtex-capture")
+  luatexbase.add_to_callback("pre_output_filter", C.output_begins, "rtex-capture")
   local extra = os.getenv("RTEX_UNIT_ENVS") or ""
   for name in extra:gmatch("[^,%s]+") do C.BLOCK_ENVS[#C.BLOCK_ENVS + 1] = name end
 end
@@ -233,6 +248,8 @@ function C.set_cct(n) C.cct = n; C.picctl = P.new(n) end
 C.PICTURE_ENVS = P.PICTURE_ENVS
 
 function C.begin_document()
+  document_measures = {}
+  document_measures = measures()
   counter_names = counters.names()
   prev_counters = {}
   prev_thefmt = {}
@@ -299,7 +316,7 @@ local function unit_open(kind, name, set_attr)
               everypar = unit_everypar(), nobreak = iftrue("if@nobreak"),
               afterindent = iftrue("if@afterindent"), noskipsec = iftrue("if@noskipsec"),
               nfss = nfss(), color = macro("current@color"),
-              ints = ints, dims = dims, glues = glues, parshape = tex.parshape,
+              ints = ints, dims = dims, glues = glues, parshape = tex.parshape, measures = measures(),
               attr_set = set_attr }
   C.units[#C.units + 1] = u
   C.cur = u
@@ -361,7 +378,9 @@ function C.parbegin()
   if nest == 1 and not C.in_output then
     if not cur then
       cur = unit_open("par", nil, true)
-      C.started = { level = tex.currentgrouplevel, nfss = cur.nfss, color = cur.color }
+      -- the group level its end has if it closes the groups it opens (a list's \par adds one)
+      local level = tex.currentgrouplevel + (tex.getcount("@listdepth") > 0 and 1 or 0)
+      C.started = { level = level, nfss = cur.nfss, color = cur.color }
       if outer then cur.nfss = outer.nfss; cur.color = outer.color end
     end
   end
@@ -425,23 +444,19 @@ function C.envafter(name)
     and tex.nest.ptr == 0 then unit_close() end
 end
 
--- The output routine (wrapped at \begin{document}) and \@outputpage (for output routines set
--- later, such as multicol's): boxes built there while a unit is open (header and footer, the
--- two-column page box of \@outputdblcol) belong to the page; with the unit attribute they
--- would be taken for rows of the unit and hide the lines inside them. Calls nest.
-C.output_depth = 0
-function C.output_begin()
-  C.output_depth = C.output_depth + 1
+-- Boxes the output routine builds while a unit is open (header and footer, the two-column page
+-- box, the columns of multicols) belong to the page; with the unit attribute they would be taken
+-- for rows of the unit and hide the lines inside them. LuaTeX packs the page just before it runs
+-- the routine, and builds the next one ("after_output") as soon as it ends, whatever \output is.
+function C.output_begins()
   C.in_output = true
   tex.setattribute("global", C.attr_unit, UNSET)
+  return true
 end
--- back to the open unit (the attribute is global) when the outermost call ends
-function C.output_end()
-  C.output_depth = math.max(C.output_depth - 1, 0)
-  if C.output_depth > 0 then return end
+-- back to the open unit (the attribute is global)
+local function output_ends()
   C.in_output = false
-  local cur = C.cur
-  tex.setattribute("global", C.attr_unit, cur and cur.uid or UNSET)
+  tex.setattribute("global", C.attr_unit, C.cur and C.cur.uid or UNSET)
 end
 
 -- cmd/<heading>/before hook.
@@ -483,7 +498,8 @@ local function detach(head)
     elseif n.id == VLIST then detach(n.head) end
   end
 end
-function C.inserts()
+function C.build_page(event)
+  if event == "after_output" then output_ends() end
   for n in node.traverse_id(INS, tex.lists.contrib_head) do detach(n.head) end
 end
 -- Rows of a paragraph unit that come from a deeper paragraph (nest >= 2) reached through

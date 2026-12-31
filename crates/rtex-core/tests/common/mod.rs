@@ -107,3 +107,12 @@ pub fn differing(units: &[Unit]) -> Vec<&Unit> {
         .filter(|u| matches!(u.verdict, Some(Err(_))))
         .collect()
 }
+
+/// `source` with the compression a preview has, so that its PDF equals the one of a clean run
+/// byte for byte.
+pub fn compressed_as_preview(source: &str) -> String {
+    source.replace(
+        "\\begin{document}",
+        "\\pdfvariable compresslevel=1\n\\begin{document}",
+    )
+}
