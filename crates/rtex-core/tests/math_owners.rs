@@ -1,4 +1,6 @@
 //! Optional host ownership must preserve TeX output, in capture and live compiles.
+mod common;
+
 use rtex_core::background::{run_pass, BibTool};
 use rtex_core::capture::run_capture;
 use rtex_core::engine::FastServer;
@@ -193,7 +195,7 @@ fn assert_owners(dl: &DisplayList) {
 }
 
 fn capture_identity(name: &str, source: &str, check: impl Fn(&DisplayList)) {
-    let Some((mut tl, root, project)) = setup(name, source) else {
+    let Some((mut tl, root, project)) = setup(name, &common::compressed_as_preview(source)) else {
         return;
     };
     let off = run_capture(&tl, &project, "main.tex", &root.join("off"), true).unwrap();

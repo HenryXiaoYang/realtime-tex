@@ -1,5 +1,5 @@
 %% rtex-capture.sty — record unit/paragraph contexts, row placements and page display lists
-%% during a normal LuaLaTeX run. Adds no nodes; output is unchanged (verified by tests).
+%% during a normal LuaLaTeX run. Adds no nodes; only the PDF's compression changes (verified by tests).
 \NeedsTeXFormat{LaTeX2e}
 \ProvidesPackage{rtex-capture}[2026/12/09 v0.0.11 rtex layout capture]
 \RequirePackage{luatexbase}
@@ -17,6 +17,9 @@
 \AddToHook{shipout/before}{\directlua{rtex_capture.page_attr("\luaescapestring{\the\pdfvariable pageattr}")}}
 \def\rtex@outbegin{\directlua{rtex_capture.output_begin()}}
 \def\rtex@outend{\directlua{rtex_capture.output_end()}}
+% A pass's PDF is a preview and is soon replaced. LuaTeX compresses a PNG with a colour chunk
+% (gAMA, cHRM) again, which takes seconds per figure at its default level 9.
+\AddToHook{begindocument/end}{\ifnum\pdfvariable compresslevel>1 \pdfvariable compresslevel=1 \fi}
 \AddToHook{cmd/@outputpage/before}{\rtex@outbegin}
 \AddToHook{cmd/@outputpage/after}{\rtex@outend}
 % the whole output routine, as packages left it: the primitive's, because REVTeX (ltxgrid) makes

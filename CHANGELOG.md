@@ -23,6 +23,9 @@
 - A document that needs several passes shows the first one after half a second instead of two
   (`Converging`), so a new heading in a long document is on the page before the table of contents
   has settled (#88).
+- Papers with many figures open faster: a full compile no longer spends seconds compressing PNGs
+  with colour information (`gAMA`, `cHRM`) again. Preview PDFs are a little larger; exported ones
+  are as before (#91).
 - `pages_changed` leaves out pages on which only the `par` and `unit` numbers moved. After a new
   paragraph those were all the pages below it.
 - An edit made during a full compile of several passes no longer waits for all of them: the

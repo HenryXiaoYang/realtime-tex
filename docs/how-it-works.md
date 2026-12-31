@@ -70,6 +70,7 @@ Every background pass is a normal LuaLaTeX run with one extra package loaded (`r
 The package does not change the output; CI checks that the PDF is identical with and without
 it. While the document is typeset, it records, for every unit:
 
+it. Only the compression differs: a preview's is fast, an exported PDF's is as the document sets
 - **The context**: the state the unit is typeset in. That is the paragraph parameters
   (`\hsize`, `\parindent`, `\baselineskip`, tolerance and friends), the font, the colour, the
   LaTeX counters (section, equation, figure, footnote, …), the `\the<counter>` formats, and the
