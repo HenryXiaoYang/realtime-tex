@@ -153,7 +153,7 @@ reference.
 
 ## Status
 
-Version 0.0.11. It works and is tested, but the API, the C ABI and the display-list format may
+Version 0.0.12. It works and is tested, but the API, the C ABI and the display-list format may
 still change before 0.1.
 
 ## License
