@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.0.12 (2026-12-31)
 
 ### Added
 
@@ -35,7 +35,8 @@
   itself) or its last run failed. With a `biber.conf`, a wildcard or a remote database it always
   runs.
 - Full compiles of long documents finish sooner: the capture record writes repeated paragraph
-  parameters and row placements faster. Its content is the same.
+  parameters and row placements faster, and the page walk makes half as many Lua allocations
+  (#86). The content is the same.
 - Typing no longer stalls while a finished layout is installed: it is built beside the current
   one and swapped in.
 - The second Enter of a new paragraph no longer starts a full compile (`reasons:
