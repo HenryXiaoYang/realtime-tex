@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `BackgroundScheduled` is sent only when a pass follows, so a host that shows "typesetting" until
+  the next `LayoutUpdate` no longer waits for the next edit. It came without one when a paragraph
+  was removed before its live compile began ("context no longer available"), and after a live
+  compile over the time budget (#95).
+
 ## 0.0.12 (2026-12-31)
 
 ### Added

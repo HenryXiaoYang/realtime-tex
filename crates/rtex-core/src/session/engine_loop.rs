@@ -223,11 +223,13 @@ impl EngineLoop {
         {
             return true;
         }
+        let mut shown = false;
         let ctx = match req.ctx.take() {
             Some(c) => Some(c),
             None => {
                 // built lazily from the current layout; the unit may have a new id there
                 let layout = s.layout.lock();
+                shown = layout.snapshot_revision >= req.versions.source_revision;
                 layout.unit(req.par_id).map(|eu| {
                     req.seq = eu.uid;
                     req.versions.context_revision = layout.context_revision;
@@ -236,15 +238,14 @@ impl EngineLoop {
             }
         };
         let Some(ctx) = ctx else {
-            parking_lot::MutexGuard::unlocked(link, || {
-                s.events
-                    .send(Event::BackgroundScheduled {
-                        par_id: Some(req.par_id),
-                        reasons: vec!["context no longer available".into()],
-                        edit_id: req.edit_id,
-                    })
-                    .ok();
-            });
+            // no pass is needed when the layout shows the text or a later edit replaced it
+            if !req.warmup && !shown {
+                parking_lot::MutexGuard::unlocked(link, || {
+                    if is_current(&s, req) {
+                        demote_span(&s, req, "context no longer available");
+                    }
+                });
+            }
             return false;
         };
         // after the lookup, which may have moved the request to a newer layout: the same id is

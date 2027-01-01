@@ -42,6 +42,13 @@ pub(super) fn demote_span(s: &Shared, req: &FastRequest, why: &str) {
     s.bg_signal.0.send(BgCmd::Pass).ok();
 }
 
+/// Does the request's span still hold the text it was made for?
+pub(super) fn is_current(s: &Shared, req: &FastRequest) -> bool {
+    let files = s.files.lock();
+    let span = files.values().find_map(|fb| fb.span(req.par_id));
+    span.is_some_and(|sp| sp.hash == req.span_hash)
+}
+
 pub(super) fn engine_failed(
     s: &Shared,
     req: &FastRequest,
@@ -177,14 +184,7 @@ pub(super) fn handle_result(
         return;
     }
     // discard rule: the span changed meanwhile, or the generation moved on
-    let current_hash = s
-        .files
-        .lock()
-        .values()
-        .find_map(|fb| fb.span(req.par_id).map(|sp| sp.hash));
-    if current_hash != Some(req.span_hash)
-        || s.engine_generation.load(Ordering::SeqCst) != wanted_gen
-    {
+    if !is_current(s, &req) || s.engine_generation.load(Ordering::SeqCst) != wanted_gen {
         return;
     }
     if req.probe && cr.status == "error" {
@@ -482,6 +482,8 @@ fn note_fast_budget(s: &Shared, req: &FastRequest, total_us: u64) {
                     edit_id: req.edit_id,
                 })
                 .ok();
+            // its layout also lifts the mark
+            s.bg_signal.0.send(BgCmd::Pass).ok();
         }
     } else {
         s.live.lock().unit(req.par_id).slow_strikes = 0;
