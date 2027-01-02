@@ -7,6 +7,7 @@ use super::state::Shared;
 use super::*;
 use crate::document::{Edit, ParaId, Revision, Span, SpanKind};
 use crate::layout::Fragment;
+use rtex_dl::{DisplayList, Line};
 use std::collections::{BTreeSet, HashSet};
 
 type Hook = Arc<dyn Fn() + Send + Sync>;
@@ -179,6 +180,19 @@ fn first_row(f: &[Fragment]) -> Option<(i64, i64)> {
     f.first().map(|f| (f.page, f.baselines[0]))
 }
 
+/// The page list with its paragraph and unit numbers counted from the page's first: a layout
+/// that only moves them does not report the page, so a host may hold outdated ones.
+fn page_json(dl: &DisplayList) -> String {
+    let first = |number: fn(&Line) -> i64| dl.lines.iter().map(number).find(|n| *n != 0);
+    let (par, unit) = (first(|l| l.par), first(|l| l.unit));
+    let mut dl = dl.clone();
+    for l in &mut dl.lines {
+        l.par -= par.filter(|_| l.par != 0).unwrap_or(0);
+        l.unit -= unit.filter(|_| l.unit != 0).unwrap_or(0);
+    }
+    serde_json::to_string(&dl).unwrap()
+}
+
 impl Host {
     fn take(&mut self, e: &Event, w: &Writer) {
         match e {
@@ -221,8 +235,7 @@ impl Host {
                     );
                 }
                 for p in pages_changed {
-                    self.pages
-                        .insert(p.page, serde_json::to_string(&p.dl).unwrap());
+                    self.pages.insert(p.page, page_json(&p.dl));
                 }
                 self.pages.retain(|n, _| n <= pages_total);
                 self.placed = placements
