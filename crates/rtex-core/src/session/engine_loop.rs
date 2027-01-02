@@ -14,18 +14,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub(super) fn engine_thread(s: Arc<Shared>) {
-    EngineLoop {
-        s,
-        server: None,
-        server_generation: u64::MAX,
-        labels_sent: 0,
-        server_bbl: None,
-        standby: None,
-        bbl_checked: u64::MAX,
-        swapped_from: None,
-        failed_start: None,
-    }
-    .run();
+    EngineLoop::new(s).run();
 }
 
 /// The engine thread's own state: the server it owns and what it has sent to that server.
@@ -59,6 +48,20 @@ pub(super) enum ProbeOutcome {
 }
 
 impl EngineLoop {
+    pub(super) fn new(s: Arc<Shared>) -> EngineLoop {
+        EngineLoop {
+            s,
+            server: None,
+            server_generation: u64::MAX,
+            labels_sent: 0,
+            server_bbl: None,
+            standby: None,
+            bbl_checked: u64::MAX,
+            swapped_from: None,
+            failed_start: None,
+        }
+    }
+
     /// One iteration per request or event: 1. collect a result in flight; 2. take the next
     /// queued request; 3. (re)start the server; 3b. send labels; 4. send the context; 4b. probe
     /// (probe mode); 5. send the compile. A step that settles the iteration returns false (or
