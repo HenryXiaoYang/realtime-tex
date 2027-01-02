@@ -69,9 +69,10 @@ fn policy_of(preamble: &str, cfg: &SessionConfig) -> Policy {
     policy
 }
 
-impl Session {
-    pub fn open(cfg: SessionConfig) -> Result<Session> {
-        let mut tl = TexLive::discover()?;
+impl Shared {
+    /// The state of a session on the project as it is on disk, and the events it will send. No
+    /// thread runs yet.
+    fn new(cfg: SessionConfig, mut tl: TexLive) -> Result<(Shared, Receiver<Event>)> {
         let project_root = crate::paths::canonical(&cfg.project_root).context("project root")?;
         tl.project_dir = Some(project_root.clone());
         tl.main_dir = crate::paths::folder(&cfg.main_file);
@@ -125,7 +126,7 @@ impl Session {
             );
         }
         let (tx, rx) = unbounded();
-        let shared = Arc::new(Shared {
+        let shared = Shared {
             link: Mutex::new(EngineLink {
                 next_req: 1,
                 ..Default::default()
@@ -164,7 +165,15 @@ impl Session {
             pic_index: Mutex::new(None),
             pic_scan: Mutex::new(None),
             fast_failures: Mutex::new(BTreeMap::new()),
-        });
+        };
+        Ok((shared, rx))
+    }
+}
+
+impl Session {
+    pub fn open(cfg: SessionConfig) -> Result<Session> {
+        let (shared, rx) = Shared::new(cfg, TexLive::discover()?)?;
+        let shared = Arc::new(shared);
         let mut threads = Vec::new();
         {
             let s = shared.clone();

@@ -314,26 +314,29 @@ fn over_budget_units_fall_back_to_background() {
         });
     let pos = sp.range.start + edit_offset(&doc[sp.range.clone()]);
     // the first two over-budget compiles are forgiven (fonts may load); the third marks the unit
-    for _ in 0..3 {
-        let r = s
-            .apply_edit(
-                "main.tex",
-                Edit {
-                    start_byte: pos,
-                    end_byte: pos,
-                    text: "x".into(),
-                },
-            )
-            .unwrap();
-        assert_eq!(r.routed, "fast", "{:?}", r.reasons);
-        let (ev, _) = s.wait_for(Duration::from_secs(60), |e| {
-            matches!(e, Event::ParagraphUpdate { .. })
-        });
-        assert!(ev.is_some());
-    }
-    // the third result arrived, and the unit is now over budget: the next edit goes to the background
-    let (bg, _) = s.wait_for(Duration::from_secs(10), |e| matches!(e, Event::BackgroundScheduled { reasons, .. } if reasons.iter().any(|r| r.contains("over the budget"))));
-    assert!(bg.is_some(), "no over-budget notice");
+    let spend_budget = || {
+        for _ in 0..3 {
+            let r = s
+                .apply_edit(
+                    "main.tex",
+                    Edit {
+                        start_byte: pos,
+                        end_byte: pos,
+                        text: "x".into(),
+                    },
+                )
+                .unwrap();
+            assert_eq!(r.routed, "fast", "{:?}", r.reasons);
+            let (ev, _) = s.wait_for(Duration::from_secs(60), |e| {
+                matches!(e, Event::ParagraphUpdate { .. })
+            });
+            assert!(ev.is_some());
+        }
+        let (bg, _) = s.wait_for(Duration::from_secs(10), |e| matches!(e, Event::BackgroundScheduled { reasons, .. } if reasons.iter().any(|r| r.contains("over the budget"))));
+        assert!(bg.is_some(), "no over-budget notice");
+    };
+    spend_budget();
+    // the unit is now over budget: the next edit goes to the background
     let r2 = s
         .apply_edit(
             "main.tex",
@@ -350,6 +353,26 @@ fn over_budget_units_fall_back_to_background() {
         "{:?}",
         r2.reasons
     );
+    // the next layout lifts the mark
+    let next_layout = || {
+        s.pause_background(false);
+        let (ev, _) = s.wait_for(Duration::from_secs(60), |e| {
+            matches!(
+                e,
+                Event::LayoutUpdate {
+                    convergence: Convergence::Converged,
+                    ..
+                }
+            )
+        });
+        assert!(ev.is_some(), "no pass followed");
+        s.pause_background(true);
+        std::thread::sleep(Duration::from_millis(1500));
+    };
+    next_layout();
+    // the notice promises a pass: it comes without another edit (#95)
+    spend_budget();
+    next_layout();
     s.close();
     let _ = std::fs::remove_dir_all(&root);
 }

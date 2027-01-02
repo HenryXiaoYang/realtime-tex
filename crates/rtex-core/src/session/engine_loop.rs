@@ -14,18 +14,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub(super) fn engine_thread(s: Arc<Shared>) {
-    EngineLoop {
-        s,
-        server: None,
-        server_generation: u64::MAX,
-        labels_sent: 0,
-        server_bbl: None,
-        standby: None,
-        bbl_checked: u64::MAX,
-        swapped_from: None,
-        failed_start: None,
-    }
-    .run();
+    EngineLoop::new(s).run();
 }
 
 /// The engine thread's own state: the server it owns and what it has sent to that server.
@@ -59,6 +48,20 @@ pub(super) enum ProbeOutcome {
 }
 
 impl EngineLoop {
+    pub(super) fn new(s: Arc<Shared>) -> EngineLoop {
+        EngineLoop {
+            s,
+            server: None,
+            server_generation: u64::MAX,
+            labels_sent: 0,
+            server_bbl: None,
+            standby: None,
+            bbl_checked: u64::MAX,
+            swapped_from: None,
+            failed_start: None,
+        }
+    }
+
     /// One iteration per request or event: 1. collect a result in flight; 2. take the next
     /// queued request; 3. (re)start the server; 3b. send labels; 4. send the context; 4b. probe
     /// (probe mode); 5. send the compile. A step that settles the iteration returns false (or
@@ -223,11 +226,13 @@ impl EngineLoop {
         {
             return true;
         }
+        let mut shown = false;
         let ctx = match req.ctx.take() {
             Some(c) => Some(c),
             None => {
                 // built lazily from the current layout; the unit may have a new id there
                 let layout = s.layout.lock();
+                shown = layout.snapshot_revision >= req.versions.source_revision;
                 layout.unit(req.par_id).map(|eu| {
                     req.seq = eu.uid;
                     req.versions.context_revision = layout.context_revision;
@@ -236,15 +241,14 @@ impl EngineLoop {
             }
         };
         let Some(ctx) = ctx else {
-            parking_lot::MutexGuard::unlocked(link, || {
-                s.events
-                    .send(Event::BackgroundScheduled {
-                        par_id: Some(req.par_id),
-                        reasons: vec!["context no longer available".into()],
-                        edit_id: req.edit_id,
-                    })
-                    .ok();
-            });
+            // no pass is needed when the layout shows the text or a later edit replaced it
+            if !req.warmup && !shown {
+                parking_lot::MutexGuard::unlocked(link, || {
+                    if is_current(&s, req) {
+                        demote_span(&s, req, "context no longer available");
+                    }
+                });
+            }
             return false;
         };
         // after the lookup, which may have moved the request to a newer layout: the same id is

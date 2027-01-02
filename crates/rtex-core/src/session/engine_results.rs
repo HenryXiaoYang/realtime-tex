@@ -42,6 +42,13 @@ pub(super) fn demote_span(s: &Shared, req: &FastRequest, why: &str) {
     s.bg_signal.0.send(BgCmd::Pass).ok();
 }
 
+/// Does the request's span still hold the text it was made for?
+pub(super) fn is_current(s: &Shared, req: &FastRequest) -> bool {
+    let files = s.files.lock();
+    let span = files.values().find_map(|fb| fb.span(req.par_id));
+    span.is_some_and(|sp| sp.hash == req.span_hash)
+}
+
 pub(super) fn engine_failed(
     s: &Shared,
     req: &FastRequest,
@@ -177,14 +184,7 @@ pub(super) fn handle_result(
         return;
     }
     // discard rule: the span changed meanwhile, or the generation moved on
-    let current_hash = s
-        .files
-        .lock()
-        .values()
-        .find_map(|fb| fb.span(req.par_id).map(|sp| sp.hash));
-    if current_hash != Some(req.span_hash)
-        || s.engine_generation.load(Ordering::SeqCst) != wanted_gen
-    {
+    if !is_current(s, &req) || s.engine_generation.load(Ordering::SeqCst) != wanted_gen {
         return;
     }
     if req.probe && cr.status == "error" {
@@ -482,8 +482,122 @@ fn note_fast_budget(s: &Shared, req: &FastRequest, total_us: u64) {
                     edit_id: req.edit_id,
                 })
                 .ok();
+            // its layout also lifts the mark
+            s.bg_signal.0.send(BgCmd::Pass).ok();
         }
     } else {
         s.live.lock().unit(req.par_id).slow_strikes = 0;
+    }
+}
+
+/// Without lualatex: no thread runs, so what a call leaves in the channels stays there.
+#[cfg(test)]
+mod tests {
+    use super::super::engine_loop::EngineLoop;
+    use super::*;
+    use crate::texlive::TexLive;
+    use crossbeam_channel::Receiver;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    /// A session's state on a document of one paragraph, and a live request for it.
+    fn edited(name: &str) -> (Arc<Shared>, Receiver<Event>, FastRequest) {
+        let root = std::env::temp_dir().join(format!("rtex-results-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let doc = "\\documentclass{article}\n\\begin{document}\nText.\n\\end{document}\n";
+        std::fs::write(root.join("main.tex"), doc).unwrap();
+        let tl = TexLive {
+            bin_dir: None,
+            lualatex: PathBuf::new(),
+            rtex_texdir: PathBuf::new(),
+            project_dir: None,
+            main_dir: None,
+            math_owner_attribute: None,
+        };
+        let (s, events) = Shared::new(SessionConfig::new(&root, "main.tex"), tl).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        let (par_id, span_hash) = {
+            let files = s.files.lock();
+            let mut spans = files["main.tex"].spans.iter();
+            let span = spans.find(|sp| sp.kind == crate::document::SpanKind::Body);
+            span.map(|sp| (sp.id, sp.hash)).unwrap()
+        };
+        let req = FastRequest {
+            warmup: false,
+            par_id,
+            edit_id: 1,
+            span_hash,
+            source: "Text.".into(),
+            pics: String::new(),
+            pics_n: 0,
+            seq: 1,
+            ctx: None,
+            versions: Versions {
+                source_revision: 1,
+                ..Default::default()
+            },
+            context_stale: false,
+            expected_rows: 1,
+            probe: false,
+            pics_required: false,
+        };
+        (Arc::new(s), events, req)
+    }
+
+    /// The reasons announced since the last call, each with the pass it promises.
+    fn announced(s: &Shared, events: &Receiver<Event>) -> Vec<String> {
+        let reasons: Vec<String> = events
+            .try_iter()
+            .map(|e| match e {
+                Event::BackgroundScheduled { reasons, .. } => reasons.join("; "),
+                e => panic!("{e:?}"),
+            })
+            .collect();
+        assert_eq!(s.bg_signal.1.try_iter().count(), reasons.len(), "passes");
+        reasons
+    }
+
+    /// Hands the engine thread a request whose unit the layout does not have.
+    fn serve_without_unit(s: &Arc<Shared>, req: &mut FastRequest) {
+        let mut engine = EngineLoop::new(s.clone());
+        assert!(!engine.ensure_context(&mut s.link.lock(), req, 0));
+    }
+
+    #[test]
+    fn a_lost_context_is_announced_with_its_pass() {
+        let (s, events, mut req) = edited("lost");
+        serve_without_unit(&s, &mut req);
+        assert_eq!(
+            announced(&s, &events),
+            ["unverified: context no longer available"]
+        );
+    }
+
+    #[test]
+    fn a_lost_context_is_silent_when_the_layout_shows_the_edit() {
+        let (s, events, mut req) = edited("shown");
+        s.layout.lock().snapshot_revision = req.versions.source_revision;
+        serve_without_unit(&s, &mut req);
+        assert!(announced(&s, &events).is_empty());
+    }
+
+    /// An undo takes the paragraph away while its request waits (#95).
+    #[test]
+    fn a_lost_context_is_silent_when_the_paragraph_is_gone() {
+        let (s, events, mut req) = edited("gone");
+        s.files.lock().clear();
+        serve_without_unit(&s, &mut req);
+        assert!(announced(&s, &events).is_empty());
+    }
+
+    #[test]
+    fn a_spent_budget_is_announced_with_its_pass() {
+        let (s, events, req) = edited("budget");
+        let slow = s.cfg.fast_budget.as_micros() as u64 + 1;
+        note_fast_budget(&s, &req, slow);
+        note_fast_budget(&s, &req, slow);
+        assert!(announced(&s, &events).is_empty());
+        note_fast_budget(&s, &req, slow);
+        assert_eq!(announced(&s, &events).len(), 1);
     }
 }

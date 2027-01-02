@@ -7,6 +7,7 @@ use super::state::Shared;
 use super::*;
 use crate::document::{Edit, ParaId, Revision, Span, SpanKind};
 use crate::layout::Fragment;
+use rtex_dl::{DisplayList, Line};
 use std::collections::{BTreeSet, HashSet};
 
 type Hook = Arc<dyn Fn() + Send + Sync>;
@@ -179,6 +180,19 @@ fn first_row(f: &[Fragment]) -> Option<(i64, i64)> {
     f.first().map(|f| (f.page, f.baselines[0]))
 }
 
+/// The page list with its paragraph and unit numbers counted from the page's first: a layout
+/// that only moves them does not report the page, so a host may hold outdated ones.
+fn page_json(dl: &DisplayList) -> String {
+    let first = |number: fn(&Line) -> i64| dl.lines.iter().map(number).find(|n| *n != 0);
+    let (par, unit) = (first(|l| l.par), first(|l| l.unit));
+    let mut dl = dl.clone();
+    for l in &mut dl.lines {
+        l.par -= par.filter(|_| l.par != 0).unwrap_or(0);
+        l.unit -= unit.filter(|_| l.unit != 0).unwrap_or(0);
+    }
+    serde_json::to_string(&dl).unwrap()
+}
+
 impl Host {
     fn take(&mut self, e: &Event, w: &Writer) {
         match e {
@@ -221,8 +235,7 @@ impl Host {
                     );
                 }
                 for p in pages_changed {
-                    self.pages
-                        .insert(p.page, serde_json::to_string(&p.dl).unwrap());
+                    self.pages.insert(p.page, page_json(&p.dl));
                 }
                 self.pages.retain(|n, _| n <= pages_total);
                 self.placed = placements
@@ -403,6 +416,26 @@ fn a_revision_counts_once_its_text_is_in() {
     close(s, root);
 }
 
+/// A live request for span `id` as it is now, under edit id 99.
+fn request(s: &Session, id: ParaId) -> FastRequest {
+    let files = s.shared.files.lock();
+    let layout = s.shared.layout.lock();
+    let policy = s.shared.policy.lock();
+    let fb = &files["main.tex"];
+    let span = fb.span(id).unwrap();
+    s.route_span("main.tex", &files, fb, span, 2, 99, &layout, &policy)
+        .0
+        .unwrap()
+}
+
+/// Queues the requests for the engine thread together: it serves the smallest span id first.
+fn queue(s: &Session, requests: impl IntoIterator<Item = FastRequest>) {
+    let mut pending = s.shared.pending.lock();
+    pending.extend(requests.into_iter().map(|r| (r.par_id, r)));
+    drop(pending);
+    s.shared.pending_signal.0.send(()).ok();
+}
+
 /// Two units edited before a swap and compiled after it: the first gets its context, under its
 /// new unit id, from the new layout; that id was the second one's in the old layout.
 #[test]
@@ -420,30 +453,13 @@ fn requests_that_cross_a_swap_keep_their_own_contexts() {
     let old = uid(third.id);
     let at = s.document_text("main.tex").unwrap().find("First").unwrap();
     replace(&s, at, at, "New.\n\n");
-    let requests: Vec<FastRequest> = {
-        let files = s.shared.files.lock();
-        let layout = s.shared.layout.lock();
-        let policy = s.shared.policy.lock();
-        let fb = &files["main.tex"];
-        [second.id, third.id]
-            .into_iter()
-            .map(|id| {
-                let span = fb.span(id).unwrap();
-                s.route_span("main.tex", &files, fb, span, 2, 99, &layout, &policy)
-                    .0
-                    .unwrap()
-            })
-            .collect()
-    };
+    let requests = [second.id, third.id].map(|id| request(&s, id));
     s.pause_background(false);
     settled(&s);
     assert_eq!(uid(second.id), old);
     // the warm-up of the new layout is done
     std::thread::sleep(Duration::from_millis(500));
-    let mut pending = s.shared.pending.lock();
-    pending.extend(requests.into_iter().map(|r| (r.par_id, r)));
-    drop(pending);
-    s.shared.pending_signal.0.send(()).ok();
+    queue(&s, requests);
     let mut seen = BTreeSet::new();
     while seen.len() < 2 {
         let (e, _) = s.wait_for(Duration::from_secs(30), |e| {
@@ -456,5 +472,46 @@ fn requests_that_cross_a_swap_keep_their_own_contexts() {
         assert_eq!(same, Ok(()), "{par_id:?}");
         seen.insert(par_id);
     }
+    close(s, root);
+}
+
+/// Requests whose unit left the layout while they waited: only the one whose text no layout
+/// shows is reported as waiting for a pass, and that pass comes (#95).
+#[test]
+fn a_request_without_a_unit_waits_only_for_a_pass_that_comes() {
+    let body = format!("Gone {TEXT}\n\nCovered {TEXT}\n\nMissing {TEXT}\n\nLast {TEXT}\n\n");
+    let Some((s, root)) = open("no-unit", &body) else {
+        return;
+    };
+    s.pause_background(false);
+    settled(&s);
+    let [gone, covered, missing] = ["Gone", "Covered", "Missing"].map(|w| span_with(&s, w));
+    let mut requests = [gone.id, covered.id, missing.id].map(|id| request(&s, id));
+    replace(&s, gone.range.start, covered.range.start, "");
+    settled(&s);
+    // the warm-up of the new layout is done
+    std::thread::sleep(Duration::from_millis(500));
+    {
+        let mut layout = s.shared.layout.lock();
+        for id in [covered.id, missing.id] {
+            layout.by_span.remove(&id);
+        }
+        let shown = layout.snapshot_revision;
+        for (r, rev) in requests.iter_mut().zip([shown + 1, shown, shown + 1]) {
+            r.versions.source_revision = rev;
+        }
+    }
+    queue(&s, requests);
+    let (e, _) = s.wait_for(Duration::from_secs(30), |e| {
+        matches!(e, Event::BackgroundScheduled { .. })
+    });
+    let Some(Event::BackgroundScheduled { par_id, .. }) = e else {
+        panic!("the edit no layout shows was not reported");
+    };
+    assert_eq!(par_id, Some(missing.id));
+    let (layout, _) = s.wait_for(Duration::from_secs(60), |e| {
+        matches!(e, Event::LayoutUpdate { .. })
+    });
+    assert!(layout.is_some(), "no pass followed");
     close(s, root);
 }
